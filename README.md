@@ -147,11 +147,24 @@ Pi ではモデルが `prewalk_workspace` ツールに短い作業名を渡し�
 
 計画の見出し・説明・図のラベルは日本語にする。パス・コマンド・識別子は元の表記を維持する。既存の `.temp-local/workflow-plan.md` などは自動移動・削除しない。この仕組みは作業用ファイルの分離であり、ソースコードの同時編集には worktree などによる別の分離が必要。
 
-通常の Planner はプラン作成後、`skills/planning/scripts/show-workflow-plan.mjs` を一度実行する。herdr の現在のペインと有効な `herdr-file-viewer` が利用できる場合、プランを右のペインに開く。対応していない環境や起動失敗時は何も表示せず、承認待ちを続ける。この表示は Prewalk には適用されない。
+通常の Planner はプラン作成後、`skills/planning/scripts/show-workflow-plan.mjs` を一度実行する。対応していない環境や起動失敗時は何も表示せず、承認待ちを続ける。この表示は Prewalk には適用されない。
 
-ビューアー上の内容は自動更新されない場合があるため、変更後はビューアーで `r` を押す。Markdown の装飾にはプラグイン側の `glow` が必要な場合がある。プランを開く際、Git の無視対象ファイルの名前がツリーに表示されることがある。無効化するには `HERDR_WORKFLOW_PLAN_VIEWER=off` を設定する。手動診断・再表示には、それぞれ `node <planning-skill>/scripts/show-workflow-plan.mjs --diagnose <絶対プランパス>`、`node <planning-skill>/scripts/show-workflow-plan.mjs --retry <絶対プランパス>` を使う。再表示前に、既にペインが開いていないことを確認する。
+- **Herdr App**：`herdr-app`、`hc`、`node` が利用でき、下記の mod が導入済みなら、表示中のローカルタブでフォーカスされている実行元ターミナルの右隣にプランを開く。実行元の作業フォルダを使ってプランの所属を確認する。App 標準の Markdown 表示を使い、保存時の変更も反映する。Mermaid は図に変換せず、コードブロックとして表示する。分割でプレビューにフォーカスが移った場合は実行元へ戻す。App の状態確認、分割、フォーカス復帰は別操作なので、その間にタブやペインを切り替えると、切り替えが反映されない場合がある。
+- **Herdr CLI**：従来どおり、有効な `herdr-file-viewer` でプランを開く。自動更新されない場合は `r` を押す。Markdown の装飾に `glow` が必要な場合があり、Git の無視対象ファイル名がツリーに出ることもある。
 
-検証: `node --test tests/show-workflow-plan_test.mjs tests/session-workspace_test.mjs`、`node tests/prewalk_test.mjs`、`node --test tests/prewalk-adapter_test.mjs`、`bash tests/bootstrap_test.sh`。
+Herdr App の mod は、ハーネスのルートから次のように導入する（Herdr App 0.1.18 で確認済み）。同名のディレクトリが既にある場合は初回導入コマンドでは上書きしない。
+
+```sh
+src=skills/planning/herdr-app/mods/workflow-plan-preview
+mods="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}/mods"
+herdr-app check "$src" && mkdir -p "$mods" &&
+  mkdir "$mods/workflow-plan-preview" &&
+  cp "$src/main.js" "$src/read-plan.js" "$src/mod.json" "$mods/workflow-plan-preview/"
+```
+
+無効化するには `HERDR_WORKFLOW_PLAN_VIEWER=off` を設定する。手動診断・再表示には、それぞれ `node <planning-skill>/scripts/show-workflow-plan.mjs --diagnose <絶対プランパス>`、`node <planning-skill>/scripts/show-workflow-plan.mjs --retry <絶対プランパス>` を使う。再表示前に、既にペインが開いていないことを確認する。
+
+検証: `node --test tests/show-workflow-plan_test.mjs tests/workflow-plan-preview_test.mjs tests/session-workspace_test.mjs`、`node tests/prewalk_test.mjs`、`node --test tests/prewalk-adapter_test.mjs`、`bash tests/bootstrap_test.sh`。
 
 ## 既存のマシン固有設定
 

@@ -145,11 +145,24 @@ Ordinary skills retain the absolute directory in the conversation and handoff co
 
 Plan headings, explanatory prose, and diagram labels use Japanese; paths, commands, and identifiers retain their original form. Existing artifacts such as `.temp-local/workflow-plan.md` are not automatically moved or deleted. This isolates scratch artifacts; concurrent source-code edits still need separate worktrees or another isolation mechanism.
 
-After writing a plan, the ordinary Planner invokes `skills/planning/scripts/show-workflow-plan.mjs` once. When the current herdr pane and an enabled `herdr-file-viewer` are available, it opens the plan in a right-hand pane. Unsupported environments and launch failures are silent and do not interrupt the approval gate. This display integration does not apply to Prewalk.
+After writing a plan, the ordinary Planner invokes `skills/planning/scripts/show-workflow-plan.mjs` once. Unsupported environments and launch failures are silent and do not interrupt the approval gate. This display integration does not apply to Prewalk.
 
-The viewer may not refresh external changes automatically; press `r` in the viewer after an update. Styled Markdown may require `glow` in the plugin environment. Opening a plan may also expose names of other Git-ignored files in the viewer tree. Set `HERDR_WORKFLOW_PLAN_VIEWER=off` to disable the integration. To diagnose or explicitly reopen a plan, run `node <planning-skill>/scripts/show-workflow-plan.mjs --diagnose <absolute-plan-path>` or `node <planning-skill>/scripts/show-workflow-plan.mjs --retry <absolute-plan-path>`. Before retrying, check that a viewer pane has not already opened.
+- **Herdr App**: With `herdr-app`, `hc`, and `node` available and the mod below installed, the plan opens to the right of the focused caller terminal in the visible local tab. The helper verifies the plan against that terminal's working directory. The native Markdown preview refreshes when the plan is saved. Mermaid remains a code block rather than a diagram. If the split takes focus, the helper tries to restore it to the caller. The App checks status, splits, and restores focus in separate operations, so a tab or pane switch during those operations may not stick.
+- **Herdr CLI**: An enabled `herdr-file-viewer` opens the plan as before. Press `r` if it doesn't refresh automatically. Styled Markdown may require `glow`, and Git-ignored filenames can appear in the viewer tree.
 
-Checks: `node --test tests/show-workflow-plan_test.mjs tests/session-workspace_test.mjs`, `node tests/prewalk_test.mjs`, `node --test tests/prewalk-adapter_test.mjs`, and `bash tests/bootstrap_test.sh`.
+Install the Herdr App mod from the harness root (verified on Herdr App 0.1.18). These first-time installation commands do not overwrite an existing directory of the same name.
+
+```sh
+src=skills/planning/herdr-app/mods/workflow-plan-preview
+mods="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}/mods"
+herdr-app check "$src" && mkdir -p "$mods" &&
+  mkdir "$mods/workflow-plan-preview" &&
+  cp "$src/main.js" "$src/read-plan.js" "$src/mod.json" "$mods/workflow-plan-preview/"
+```
+
+Set `HERDR_WORKFLOW_PLAN_VIEWER=off` to disable the integration. To diagnose or explicitly reopen a plan, run `node <planning-skill>/scripts/show-workflow-plan.mjs --diagnose <absolute-plan-path>` or `node <planning-skill>/scripts/show-workflow-plan.mjs --retry <absolute-plan-path>`. Before retrying, check that a viewer pane has not already opened.
+
+Checks: `node --test tests/show-workflow-plan_test.mjs tests/workflow-plan-preview_test.mjs tests/session-workspace_test.mjs`, `node tests/prewalk_test.mjs`, `node --test tests/prewalk-adapter_test.mjs`, and `bash tests/bootstrap_test.sh`.
 
 ## Existing machine-specific configuration
 
