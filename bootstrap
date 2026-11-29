@@ -434,6 +434,7 @@ SKILL_ALLOWLIST=(
   design-check
   i-have-adhd
   consulting-pptx-skill
+  hc
   task-dashboard
   security-audit
   yomiyasu
