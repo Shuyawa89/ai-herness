@@ -1,11 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import { closeSync, lstatSync, openSync, realpathSync, statSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
 const COMMAND_TIMEOUT_MS = 3_000
 const GIT_TIMEOUT_MS = 1_500
 const PLUGIN_ID = "herdr-file-viewer"
 const ENTRYPOINT_ID = "file-viewer"
+const APP_MOD = "workflow-plan-preview"
 const MARKER_NAME = ".workflow-plan-viewer-opened"
 const USAGE = "Usage: node show-workflow-plan.mjs [--diagnose | --retry] <absolute-workflow-plan.md>"
 const HELP = `${USAGE}
@@ -75,10 +77,10 @@ function validatePlanPath(planPath) {
   return { planPath, workspace, projectDirectory: dirname(temporary) }
 }
 
-function runJsonCommand(args, label) {
+function runJsonCommand(args, label, binary = process.env.HERDR_BIN_PATH || "herdr") {
   let output
   try {
-    output = execFileSync(process.env.HERDR_BIN_PATH || "herdr", args, {
+    output = execFileSync(binary, args, {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: COMMAND_TIMEOUT_MS,
@@ -201,6 +203,74 @@ function verifyViewerRoot(plan, pane) {
   }
 }
 
+function runApp(args, label) {
+  const response = runJsonCommand(args, label, "herdr-app")
+  if (!response || response.error) throw new Skip(`${label} failed`)
+  return response
+}
+
+function isVisibleAppTab(status, target) {
+  return status.space === target.space && status.tab === target.tab
+}
+
+function prepareApp(plan, terminalId) {
+  const configHome = process.env.XDG_CONFIG_HOME || join(homedir(), ".config")
+  const appHome = process.env.HERDR_APP_HOME || join(configHome, "herdr-app")
+  const modDirectory = join(appHome, "mods", APP_MOD)
+  if (!["mod.json", "main.js", "read-plan.js"].every((file) => statSync(join(modDirectory, file), { throwIfNoEntry: false })?.isFile())) {
+    throw new Skip(`Herdr App mod ${APP_MOD} is not installed`)
+  }
+
+  const { spaces } = runApp(["ls"], "Herdr App terminal lookup")
+  const matches = []
+  for (const space of spaces ?? []) {
+    for (const tab of space.tabs ?? []) {
+      for (const terminal of tab.terminals ?? []) {
+        if (terminal.terminal === terminalId) matches.push({ space, tab, terminal })
+      }
+    }
+  }
+  if (matches.length !== 1) throw new Skip("Herdr App caller could not be identified unambiguously")
+  const [{ space, tab, terminal }] = matches
+  if ((space.machine !== null && space.machine !== "") || ![space.id, tab.id, terminal.pane].every((id) => typeof id === "string" && id)) {
+    throw new Skip("Herdr App caller is not attached to a local pane")
+  }
+  const core = runJsonCommand(["get", terminalId, "--json"], "Herdr Core terminal lookup", "hc")
+  const cwd = core?.foreground?.cwd ?? core?.cwd
+  if (core?.address !== terminalId || typeof cwd !== "string" || !isAbsolute(cwd)) {
+    throw new Skip("Herdr App caller working directory is unavailable")
+  }
+  verifyViewerRoot(plan, { cwd })
+
+  const target = { space: space.id, tab: tab.id, pane: terminal.pane }
+  const status = runApp(["status"], "Herdr App status check")
+  if (!isVisibleAppTab(status, target)) throw new Skip("Herdr App caller tab is not visible")
+  if (status.focused_pane !== target.pane) throw new Skip("Herdr App caller pane is not focused")
+  return () => openAppPlan(plan, target)
+}
+
+function openAppPlan(plan, target) {
+  const result = runApp(["do", "pane.split", JSON.stringify({
+    direction: "right",
+    pane: target.pane,
+    mod: APP_MOD,
+    props: { file: plan.planPath },
+  })], "Herdr App viewer launch")
+  if (typeof result.pane !== "string" || !result.pane || result.pane === target.pane) return
+
+  // The split API has no no-focus flag. Only undo focus taken by our own preview.
+  const status = runApp(["status"], "Herdr App post-split status check")
+  if (isVisibleAppTab(status, target) && status.focused_pane === result.pane) {
+    runApp(["do", "pane.focus", JSON.stringify({ pane: target.pane })], "Herdr App focus restore")
+  }
+}
+
+function prepareCli(plan) {
+  const { paneId, pane } = verifyHerdrEnvironment()
+  verifyViewerRoot(plan, pane)
+  return () => openCliPlan(plan, paneId)
+}
+
 function markerState(path) {
   try {
     const info = lstatSync(path)
@@ -213,7 +283,7 @@ function markerState(path) {
   }
 }
 
-function openPlan(plan, paneId, retry) {
+function reserveLaunch(plan, retry) {
   const marker = join(plan.workspace, MARKER_NAME)
   const markerExists = markerState(marker)
   if (markerExists && !retry) {
@@ -233,7 +303,9 @@ function openPlan(plan, paneId, retry) {
       if (descriptor !== undefined) closeSync(descriptor)
     }
   }
+}
 
+function openCliPlan(plan, paneId) {
   try {
     execFileSync(process.env.HERDR_BIN_PATH || "herdr", [
       "plugin", "pane", "open",
@@ -285,12 +357,14 @@ function main() {
 
   try {
     if (isOptedOut()) throw new Skip("disabled by HERDR_WORKFLOW_PLAN_VIEWER")
-    if (process.env.HERDR_ENV !== "1") throw new Skip("HERDR_ENV must equal 1")
-    if (!process.env.HERDR_PANE_ID) throw new Skip("HERDR_PANE_ID is missing")
+    const terminalId = process.env.HC_TERMINAL_ID
+    if (!terminalId) {
+      if (process.env.HERDR_ENV !== "1") throw new Skip("HERDR_ENV must equal 1")
+      if (!process.env.HERDR_PANE_ID) throw new Skip("HERDR_PANE_ID is missing")
+    }
 
     const plan = validatePlanPath(options.planPath)
-    const { paneId, pane } = verifyHerdrEnvironment()
-    verifyViewerRoot(plan, pane)
+    const openViewer = terminalId ? prepareApp(plan, terminalId) : prepareCli(plan)
 
     const marker = join(plan.workspace, MARKER_NAME)
     if (options.diagnose) {
@@ -300,7 +374,8 @@ function main() {
       process.stdout.write(`show-workflow-plan: ready to open ${plan.planPath}; no pane was opened\n`)
       return
     }
-    openPlan(plan, paneId, options.retry)
+    reserveLaunch(plan, options.retry)
+    openViewer()
   } catch (error) {
     report(error instanceof Error ? error.message : "unexpected error")
   }

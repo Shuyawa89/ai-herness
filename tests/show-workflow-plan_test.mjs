@@ -65,7 +65,9 @@ function createFixture({ git = true, projectName = "project with spaces; $(touch
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     HERDR_ENV: "1",
+    HC_TERMINAL_ID: undefined,
     HERDR_BIN_PATH: undefined,
+    HERDR_APP_HOME: undefined,
     HERDR_WORKFLOW_PLAN_VIEWER: undefined,
     HERDR_PANE_ID: "w4:p1",
     HERDR_WORKSPACE_ID: "w4",
@@ -114,6 +116,122 @@ function opens(fixture) {
 function cleanup(fixture) {
   rmSync(fixture.temporary, { recursive: true, force: true })
 }
+
+function appFixture(t, {
+  spaceFolder = "/", terminalCwd, foregroundCwd, machine = null, callerPane = "p-caller",
+  activeTab = "tab", tabAfterSplit = activeTab, focused = "p-caller", focusAfterSplit = "p-preview",
+  splitReply = { pane: "p-preview" },
+} = {}) {
+  const fixture = createFixture()
+  t.after(() => cleanup(fixture))
+  const config = join(fixture.temporary, "config home")
+  const home = join(config, "herdr-app")
+  const mod = join(home, "mods", "workflow-plan-preview")
+  const binary = join(fixture.bin, "herdr-app")
+  mkdirSync(mod, { recursive: true })
+  writeFileSync(join(mod, "mod.json"), "{}")
+  writeFileSync(join(mod, "main.js"), "")
+  writeFileSync(join(mod, "read-plan.js"), "")
+  writeFileSync(binary, `#!/usr/bin/env node
+const fs = require("node:fs")
+const args = process.argv.slice(2)
+const log = process.env.HERDR_TEST_LOG
+fs.appendFileSync(log, JSON.stringify(args) + "\\n")
+const afterSplit = fs.readFileSync(log, "utf8").includes('"pane.split"')
+const response = args[0] === "ls" ? { spaces: [{
+  id: "space", machine: ${JSON.stringify(machine)}, folder: ${JSON.stringify(spaceFolder)}, tabs: [{
+    id: "tab", terminals: [{ terminal: "t-caller", pane: ${JSON.stringify(callerPane)} }]
+  }]
+}] } : args[0] === "status" ? {
+  space: "space", tab: afterSplit ? ${JSON.stringify(tabAfterSplit)} : ${JSON.stringify(activeTab)}, focused_pane: afterSplit ? ${JSON.stringify(focusAfterSplit)} : ${JSON.stringify(focused)}
+} : args[1] === "pane.split" ? ${JSON.stringify(splitReply)} : args[1] === "pane.focus" ? {} : process.exit(9)
+process.stdout.write(JSON.stringify(response))
+`)
+  chmodSync(binary, 0o755)
+  const core = join(fixture.bin, "hc")
+  writeFileSync(core, `#!/usr/bin/env node
+const args = process.argv.slice(2)
+if (args.join(" ") !== "get t-caller --json") process.exit(9)
+process.stdout.write(JSON.stringify({ address: "t-caller", cwd: ${JSON.stringify(terminalCwd ?? fixture.project)}, foreground: { cwd: ${JSON.stringify(foregroundCwd === undefined ? fixture.project : foregroundCwd)} } }))
+`)
+  chmodSync(core, 0o755)
+  fixture.env.HC_TERMINAL_ID = "t-caller"
+  fixture.env.HERDR_APP_HOME = home
+  fixture.env.XDG_CONFIG_HOME = join(fixture.temporary, "unused config home")
+  return { ...fixture, config }
+}
+
+function appMutations(fixture) {
+  return calls(fixture).filter(([command]) => command === "do").map(([, command, args]) => [command, JSON.parse(args)])
+}
+
+test("Herdr App uses the caller's foreground directory and restores its focus only after the split takes it", (t) => {
+  const fixture = appFixture(t, { terminalCwd: "/" })
+  const diagnosis = run(fixture, ["--diagnose", fixture.plan])
+  assert.equal(diagnosis.status, 0, diagnosis.stdout)
+  assert.deepEqual(appMutations(fixture), [])
+  assert.equal(run(fixture, [fixture.plan]).status, 0)
+  assert.deepEqual(appMutations(fixture), [
+    ["pane.split", { direction: "right", pane: "p-caller", mod: "workflow-plan-preview", props: { file: fixture.plan } }],
+    ["pane.focus", { pane: "p-caller" }],
+  ])
+  assert.equal(opens(fixture).length, 0)
+  assert.equal(run(fixture, [fixture.plan]).status, 0)
+  assert.equal(appMutations(fixture).length, 2)
+})
+
+test("Herdr App finds the mod under XDG_CONFIG_HOME when HERDR_APP_HOME is unset", (t) => {
+  const fixture = appFixture(t)
+  const diagnosis = run(fixture, ["--diagnose", fixture.plan], {
+    HERDR_APP_HOME: undefined,
+    HOME: fixture.temporary,
+    XDG_CONFIG_HOME: fixture.config,
+  })
+  assert.equal(diagnosis.status, 0, diagnosis.stdout)
+  assert.deepEqual(appMutations(fixture), [])
+})
+
+test("Herdr App skips an unknown or remote terminal, an unrelated root, and an inactive tab or caller", async (t) => {
+  for (const [name, options, env, reason] of [
+    ["unknown terminal", {}, { HC_TERMINAL_ID: "t-other" }, /caller/],
+    ["remote terminal", { machine: "remote" }, {}, /local/],
+    ["unrelated terminal root", { terminalCwd: "/", foregroundCwd: null }, {}, /viewer root/],
+    ["foreground moved to another root", { foregroundCwd: "/" }, {}, /viewer root/],
+    ["inactive tab", { activeTab: "other" }, {}, /visible/],
+    ["unfocused caller", { focused: "p-other" }, {}, /focused/],
+    ["missing mod", {}, { HERDR_APP_HOME: "/nonexistent" }, /not installed/],
+  ]) {
+    await t.test(name, (t) => {
+      const fixture = appFixture(t, options)
+      const result = run(fixture, ["--diagnose", fixture.plan], env)
+      assert.equal(result.status, 1, result.stdout)
+      assert.match(result.stdout, reason)
+      assert.deepEqual(appMutations(fixture), [])
+      assert.equal(opens(fixture).length, 0)
+      assert.equal(existsSync(join(fixture.workspace, ".workflow-plan-viewer-opened")), false)
+    })
+  }
+})
+
+test("Herdr App leaves focus alone when it did not land on the new preview", (t) => {
+  const fixture = appFixture(t, { focusAfterSplit: "p-other" })
+  assert.equal(run(fixture, [fixture.plan]).status, 0)
+  assert.deepEqual(appMutations(fixture).map(([command]) => command), ["pane.split"])
+})
+
+test("Herdr App does not switch back when the visible tab changed after the split", (t) => {
+  const fixture = appFixture(t, { tabAfterSplit: "other" })
+  assert.equal(run(fixture, [fixture.plan]).status, 0)
+  assert.deepEqual(appMutations(fixture).map(([command]) => command), ["pane.split"])
+})
+
+test("Herdr App does not try the CLI or repeat an ambiguous split failure", (t) => {
+  const fixture = appFixture(t, { splitReply: { error: "failed to split" }, focusAfterSplit: "p-caller" })
+  assert.equal(run(fixture, [fixture.plan]).status, 0)
+  assert.equal(run(fixture, [fixture.plan]).status, 0)
+  assert.deepEqual(appMutations(fixture).map(([command]) => command), ["pane.split"])
+  assert.equal(opens(fixture).length, 0)
+})
 
 test("opens only the absolute ignored plan as one shell-free env argument in a non-focused split", () => {
   const fixture = createFixture()
