@@ -15,8 +15,10 @@ Edit only this table to adapt the model defaults to the current environment.
 | Work that requires judgment | Pi | `opencode-go/glm-5.3` |
 | Unresolved work after the prior tier | Pi | `openai/gpt-6.1-terra` |
 | Final escalation | Pi | `openai/gpt-6.2-sol` |
-| Anthropic through a configured API | Pi | Requested or configured API model ID |
+| Anthropic through a configured API | Pi | `<configured-provider>/<model-id>` from `pi --list-models` |
 | Claude subscription | Claude Code | `default` (omit `--model` to use the installed default) |
+
+Every Pi launch must qualify the provider: pass `<provider>/<model-id>` or `--provider <name> --model <id>`, both taken from `pi --list-models`. Never pass a bare or `anthropic/...` model reference. Pi fuzzy-matches unqualified names across every catalog provider, so IDs that exist only under OpenRouter, such as `anthropic/claude-*`, resolve there and point the run at an unconfigured provider instead of reporting the model as unavailable. When a requested model is not listed under a configured provider, report that; do not let pi match another provider.
 
 ## Assign work
 
