@@ -45,6 +45,12 @@ If `AGENTS.local.md` exists in the harness root (the directory containing the ca
 - Prefer reversible changes limited to the agreed goal. Avoid unrelated reordering, renaming, formatting, or opportunistic refactoring; seek approval before expanding scope. Minimal changes must still include necessary fixes and tests.
 - Use `rg` or `rg --files` for searches when available.
 
+## Herdr process visibility
+
+- When Herdr Core and the desktop app are available, user-facing development servers and log monitors run in visible split panes so users can see their output and stop them by closing the pane. Run servers in the foreground of their pane; respect an explicit request to keep them hidden.
+- Long internal tests, builds, and CI watches run in named Herdr Core background terminals when available, with their results and logs retrievable. The main agent stays available rather than waiting through a long fixed sleep.
+- On CI completion, the main agent verifies and reports the outcome. On failure, it inspects the relevant logs and summarizes the likely cause; fixes or reruns belong to the task only when already authorized.
+
 ## Session Arc
 
 An explicit invocation of `understand` or `design-check` is outside the Session
