@@ -1,5 +1,13 @@
 # Personal AI Harness
 
+## User Preferences
+
+[USER_PREFERENCES.md](USER_PREFERENCES.md) records the user's confirmed,
+situation-specific judgments and forms part of this global guidance. The
+assistant explicitly reads that companion when loading these instructions.
+Its path is relative to this file's canonical source directory after resolving
+any symlinks, not the working directory or the installed link's directory.
+
 ## Communication
 
 - Respond to the user in Japanese unless they request another language.
