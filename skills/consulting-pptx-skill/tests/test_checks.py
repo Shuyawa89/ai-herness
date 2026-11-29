@@ -573,6 +573,82 @@ class ColumnRuleAlignment(LayoutFeedback20261012):
         self.assertFalse(any("最初の横罫" in l for l in out), out)
 
 
+@unittest.skipUnless(_has_playwright(), "npm run setup で playwright を入れると実行される")
+class ColumnVerticalAlignment(unittest.TestCase):
+    """check_layout：左右2列の縦の揃え方を同じにする（§4.104 WARN）"""
+
+    layout = LayoutFeedback20261012.layout  # 検査の呼び方だけを借りる（継承すると親のテストが二重に走る）
+
+    def layout_pages(self, bodies):
+        pages = "".join(f'<section class="s"><h1>検査の見本として置いたページのタイトル</h1>{b}'
+                        f'<div class="foot"><span>{9 + i}</span></div></section>' for i, b in enumerate(bodies))
+        html = GOOD.replace("</body>", pages + "</body>", 1)
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "deck.html"
+            p.write_text(html, encoding="utf8")
+            r = subprocess.run(["node", str(ROOT / "scripts" / "check_layout.mjs"), str(p)],
+                               capture_output=True, text=True, cwd=ROOT, encoding="utf8")
+        return r.stdout.splitlines()
+
+    HEAD = '<div style="height:38px;border-bottom:1.8px solid #333;font-weight:700">申請の流れ</div>'
+    LEFT = (HEAD + '<p style="margin:8px 0">申請者が入力してから承認までに平均3日かかる</p><p style="margin:8px 0">差し戻しは月に約20件</p>')
+    RIGHT = '<p style="margin:0">承認待ちの時間を当日中に縮める</p><p style="margin:8px 0 0">差し戻しの理由を入力時に示す</p>'
+    CENTER = "display:flex;flex-direction:column;justify-content:center"
+
+    def cols(self, left, right, right_style="", left_style=""):
+        return (f'<div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;height:300px">'
+                f'<div style="{left_style}">{left}</div><div style="{right_style}">{right}</div></div>')
+
+    def test_top_aligned_next_to_centered_warns(self):
+        out = self.layout(self.cols(self.LEFT, self.RIGHT, self.CENTER))
+        self.assertTrue(any("縦の揃え方が違う" in l for l in out), out)
+
+    def test_both_top_aligned_passes(self):
+        out = self.layout(self.cols(self.LEFT, self.RIGHT))
+        self.assertFalse(any("縦の揃え方が違う" in l for l in out), out)
+
+    def test_both_centered_passes(self):
+        out = self.layout(self.cols(self.LEFT, self.RIGHT, self.CENTER, self.CENTER))
+        self.assertFalse(any("縦の揃え方が違う" in l for l in out), out)
+
+    def test_no_heading_side_starts_at_heading_bottom_passes(self):
+        # §4.104 の作法どおり、見出しのない側を見出しの下端の高さから始める
+        out = self.layout(self.cols(self.LEFT, self.RIGHT, "padding-top:46px"))
+        self.assertFalse(any("縦の揃え方が違う" in l for l in out), out)
+
+    def test_h3_heading_side_starts_at_heading_bottom_passes(self):
+        left = '<h3 style="margin:0;height:38px">申請の流れ</h3>' + self.LEFT[len(self.HEAD):]
+        out = self.layout(self.cols(left, self.RIGHT, "padding-top:46px"))
+        self.assertFalse(any("縦の揃え方が違う" in l for l in out), out)
+
+    def test_figure_with_caption_and_centered_bullets_passes(self):
+        # §4.26: 図の横の説明だけを縦中央に置くのは可。図にキャプションがあっても同じ
+        fig = ('<svg width="100%" height="240"><rect width="100%" height="240" fill="#C5A681"/></svg>'
+               '<p style="margin:4px 0 0;font-size:11px">図1 申請から承認までの日数</p>')
+        out = self.layout(self.cols(fig, self.RIGHT, self.CENTER))
+        self.assertFalse(any("縦の揃え方が違う" in l for l in out), out)
+
+    def test_top_aligned_next_to_centered_bordered_box_warns(self):
+        # 枠付きの箱の上罫を見出し帯の下罫と取り違えない
+        left = '<p style="margin:0">申請者が入力してから承認までに平均3日かかる</p><p style="margin:8px 0">差し戻しは月に約20件</p>'
+        box = ('<div style="border:1px solid #333;padding:12px;height:140px">'
+               '<p style="margin:0">承認待ちの時間を当日中に縮める</p><p style="margin:8px 0 0">差し戻しの理由を入力時に示す</p></div>')
+        out = self.layout(self.cols(left, box, self.CENTER))
+        self.assertTrue(any("縦の揃え方が違う" in l for l in out), out)
+
+    def test_filled_heading_band_side_starts_at_band_bottom_passes(self):
+        # 塗りだけの見出し帯（罫なし）も見出しとして数える
+        head = '<div style="height:38px;background:#E9DFD2;font-weight:700">申請の流れ</div>'
+        left = head + self.LEFT[len(self.HEAD):]
+        out = self.layout(self.cols(left, self.RIGHT, "padding-top:46px"))
+        self.assertFalse(any("縦の揃え方が違う" in l for l in out), out)
+
+    def test_previous_page_warning_does_not_hide_next_page(self):
+        bad = self.cols(self.LEFT, self.RIGHT, self.CENTER)
+        out = self.layout_pages([bad, '<div style="height:20px"></div>' + bad])
+        pages = {l.split(":")[0] for l in out if "縦の揃え方が違う" in l}
+        self.assertEqual(len(pages), 2, out)
+
 
 class BotFeedback20261019(unittest.TestCase):
     """check_deck：文字化け（FAIL）・ページ番号の連番（FAIL）・1項目だけの箇条・本文のですます・締めのページ・keep-all・番号つき項目名（WARN）"""
@@ -858,10 +934,76 @@ class StructureF(unittest.TestCase):
         r = subprocess.run([sys.executable, str(ROOT / "scripts" / "rules.py"), "--sec", *refs], capture_output=True, text=True)
         self.assertNotIn("見つからない", r.stderr, r.stderr)
 
+    def test_merged_rule_forwards_to_target(self):
+        # 統合した番号（§4.104 → §4.51）を引くと、統合先の本文も出る
+        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "rules.py"), "--sec", "4.104"], capture_output=True, text=True)
+        self.assertIn("§4.51（統合先）", r.stdout)
+        self.assertIn("縦の揃え方", r.stdout)
+
+    def test_merge_targets_exist_and_are_not_stubs(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import rules
+        _, secs = rules.load()
+        for n, lines in secs.items():
+            for k, v in rules.items(lines).items():
+                m = re.search(r"（§(\d+)\.(\d+) に統合", v[0])
+                if not m:
+                    continue
+                to = rules.items(secs[m.group(1)]).get(m.group(2))
+                self.assertTrue(to, f"§{n}.{k} の統合先 §{m.group(1)}.{m.group(2)} が無い")
+                self.assertNotIn("に統合", to[0], f"§{n}.{k} の統合先がさらに統合されている")
+
+    def test_digest_is_built_from_canon(self):
+        # 要点版は build_digest.py が規約から作る。規約を直して作り直し忘れたら FAIL
+        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "build_digest.py"), "--check"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_digest_lead_keeps_decimals_and_parentheses(self):
+        # 頭の1文を切るとき、小数点（13.333）や括弧の中の句点で切らない
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import build_digest
+        self.assertEqual(build_digest.lead("13.333 × 7.5 in（EMU）"), "13.333 × 7.5 in（EMU）")
+        self.assertEqual(build_digest.lead("書体に従う（2書体まで。混在させない）。次の文。"), "書体に従う（2書体まで。混在させない）")
+        self.assertEqual(build_digest.lead("12. **頭の文。** 続き"), "頭の文")
+        digest = (ROOT / "references" / "rules-digest.md").read_text(encoding="utf8")
+        self.assertIn("13.333 × 7.5 in", digest)
+
+    def test_digest_leads_carry_conditions(self):
+        # 要点版だけを読んでも逆に動かないよう、条件つきの項は頭の1文に条件を持つ
+        digest = (ROOT / "references" / "rules-digest.md").read_text(encoding="utf8")
+        for needle in ("§2.20 ", "§4.12 内容が少ないページは、器・行・項目の間を引き伸ばさない",
+                       "§4.47 出典・注釈を置く資料では", "§4.10 行と列の両方に意味がある比較は",
+                       "§7.35 リード文（箱・カラムの冒頭に置く1行）を置くときは"):
+            self.assertIn(needle, digest)
+        self.assertNotIn("55%以上", digest)
+
     def test_digest_has_all_phases(self):
         digest = (ROOT / "references" / "rules-digest.md").read_text(encoding="utf8")
         for ph in ("plan", "build", "chart", "table", "process", "text", "check"):
             self.assertIn(f"## {ph}", digest)
+
+    def test_digest_carries_rules_needed_while_building(self):
+        # 組む工程と文章の工程の要点版に、1塊1文・文末の句点・AIぽさの3要因が入っている。構成の工程にタイトルの折り返しが入っている
+        digest = (ROOT / "references" / "rules-digest.md").read_text(encoding="utf8")
+        part = {m.group(1): m.group(2) for m in re.finditer(r"^## (\w+)\n(.*?)(?=^## |\Z)", digest, re.S | re.M)}
+        for ph in ("build", "text"):
+            for ref in ("§7.24 ", "§7.25 ", "§7 冒頭 "):
+                self.assertIn(ref, part[ph], f"{ph} に {ref} が無い")
+        self.assertIn("§4.28 ", part["build"])
+        self.assertIn("§2.13 ", part["plan"])
+        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "rules.py"), "--phase", "build", "--full"], capture_output=True, text=True)
+        self.assertIn("AIぽさの3要因", r.stdout)
+        self.assertRegex(r.stdout, r"(?m)^24\. \*\*1つの文章塊")
+
+    def test_table_header_gap_reads_pt_and_px(self):
+        # §6: 見出しは本文より2以上（目安は3）大きく。th と td が同じ単位なら pt でも px でも比べる
+        for unit in ("pt", "px"):
+            css = f"<style>th{{font-size:12{unit}}} td{{font-size:11{unit}}}</style>"
+            self.assertTrue(any("表ヘッダー" in f and "§6" in f for f in run(inject("<style>", css + "<style>"))[1]), unit)
+            css = f"<style>th{{font-size:13.5{unit}}} td{{font-size:11{unit}}}</style>"
+            self.assertTrue(any("表ヘッダー" in w for w in warns(inject("<style>", css + "<style>"))), unit)
+        css = "<style>th{font-size:14.5pt} td{font-size:16px}</style>"
+        self.assertFalse(any("表ヘッダー" in f for f in run(inject("<style>", css + "<style>"))[1]))
 
     def test_sources_missing_number_warns(self):
         with tempfile.TemporaryDirectory() as d:

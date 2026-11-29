@@ -99,16 +99,25 @@ The Pi variants are linked into `~/.agents/skills`, which Pi reads directly.
 
 ## Pi Prewalk
 
-Prewalk uses a frontier model (the first model) for exploration, a concrete plan, and one real code mutation, then switches to a cheaper worker model (the second model) in the **same Pi session**.
+Prewalk is a versioned Pi extension that hands off from frontier (Frontier) exploration, planning, and one representative initial code change to a cheaper model (Cheap) in the **same Pi session**. Deterministic routing can return to Frontier for reviews during implementation: a pass unlocks the next phase, while a repair returns Cheap to that phase. This automatic routing is Pi-specific; it does not automatically switch models in Claude Code or Codex.
 
 The route is machine-local and lives outside Git as `prewalk.json` in the harness directory root (gitignored). Create it whenever you adopt Prewalk; the recommended timing is before the first task you want to hand off. Until it exists, `/prewalk` needs explicit model arguments, and `./bootstrap` prints a reminder on each run while the file is missing:
 
 ```json
 {
-  "first_model": "<provider/first-model>",
-  "second_model": "<provider/second-model>"
+  "frontier_model": "<provider/frontier-model>",
+  "cheap_model": "<provider/cheap-model>",
+  "failure_threshold": 2,
+  "tool_churn_threshold": 6,
+  "max_escalations": 8,
+  "max_retries": 6,
+  "max_steps": 100,
+  "milestone_review": true,
+  "final_review": true
 }
 ```
+
+The legacy `first_model` / `second_model` names remain supported as aliases for `frontier_model` / `cheap_model`. Conflicting values for an alias pair are rejected. Existing one-invocation overrides, `/prewalk <second>` and `/prewalk <first> <second>`, remain supported.
 
 From the target project directory, start Pi normally:
 
@@ -116,9 +125,23 @@ From the target project directory, start Pi normally:
 pi
 ```
 
-Then run `/prewalk` before submitting the task. It resolves the route from the local config; `/prewalk <second>` or `/prewalk <first> <second>` overrides it for one invocation, and `/prewalk off` disarms it.
+Then run `/prewalk` before submitting the task. It resolves the route from the local config; `/prewalk <second>` or `/prewalk <first> <second>` overrides it for one invocation, and `/prewalk off` disarms it. Prewalk is an explicit-invocation-only skill: it starts only when the user runs `/prewalk` or explicitly asks for Prewalk, never because an agent judges the work substantial or unfamiliar.
 
-The selected models must already be authenticated and appear in `pi --list-models`. Provider definitions and credentials belong in `~/.pi/agent/models.json` and Pi's credential storage, never in this repository. Prewalk writes its plan and scratch artifacts in the session workspace described below. `.temp-local/` is globally ignored by Git.
+The selected models must already be authenticated and appear in `pi --list-models`. Provider definitions and credentials belong in `~/.pi/agent/models.json` and Pi's credential storage, never in this repository. Prewalk writes a human-facing plan view and scratch artifacts under `.temp-local/` in the target project; this directory is globally ignored by Git.
+
+### Prewalk lifecycle and boundaries
+
+- Frontier first inspects repository instructions, README files, CI/build configuration, and tests to propose the scope, meaningful phases, acceptance criteria, and appropriate checks for each phase. Users do not need to enumerate files or test commands up front. A human approves the initial plan and hard boundary before source changes begin. While that approval is pending, a user can give ordinary revision feedback. Frontier resubmits the revised proposal in the same run, supersedes the old proposal, and leaves only the last displayed proposal approvable.
+- The **hard boundary** is the approved outcome, constraints, protected areas, and permitted scope. **Soft estimates** include expected files or steps; Frontier may refine them during work as long as the hard boundary is unchanged. Expanding the hard boundary requires a proposal and explicit human approval.
+- A failed Git worktree observation stops routing rather than pretending the tree is clean. For phases without runnable checks, the plan names concrete repository artifact paths; `prewalk_checkpoint` `progress.evidence` observes their existence. Existence alone is not proof of correctness. Cheap implements, reports TODO progress, and uses ordinary tools. With the default `milestone_review: true`, Frontier automatically reviews a phase at a tool-batch boundary when its TODOs are reported ready, dependencies are satisfied, and required validation has fresh, observed results. Readiness schedules a review; it does not establish semantic correctness. A Frontier pass advances to the next phase; a repair returns Cheap to the same phase. When the last-phase and final-review conditions are ready together, they are coalesced into one visit.
+- There are six routing trigger types: (1) a detectable plan deviation, (2) consecutive failures of the same identified validation check, (3) soft-scope expansion within the approved boundary, (4) no-progress tool churn, (5) phase readiness from TODOs and fresh validation results, and (6) final-review readiness. Failure and churn triggers have finite thresholds. Defaults: `failure_threshold: 2`, `tool_churn_threshold: 6`, `max_escalations: 8`, `max_retries: 6`, `max_steps: 100`, `milestone_review: true`, and `final_review: true`. Reaching a limit stops explicitly; required reviews are not silently skipped.
+- A successful built-in `bash` invocation exactly matching a planned check can provide fresh validation evidence. Failed built-in `bash` results lack a trustworthy numeric exit code; use `prewalk_validate` for structured failures and bounded diagnostic output. Ordinary `bash` and other normal tools remain available; there is no blanket command allowlist. Known violations are blocked by targeted preflight checks, and shell effects are observed after the tool batch and may trigger review. This cannot prevent every side effect in advance; Prewalk is neither automatic rollback nor an OS sandbox. Existing approval requirements for destructive operations still apply.
+- When Cheap needs a hard-boundary expansion, Frontier proposes it and a human approves each displayed proposal. In interactive Pi, `OK` approves the proposal currently displayed; `NG` rejects only that proposal and keeps the discussion going. For example, `NG` alone asks what to change, while `NG, narrow the scope` carries that feedback directly into a revision. You can also describe a requested revision directly. Rejecting a scope-change proposal leaves the previously approved boundary in force. A revised proposal is displayed and needs fresh approval. `NG` on final completion also returns to revision and review; it does not complete the task. Use `/prewalk status` to inspect the state and `/prewalk off` to end routing. Human approval remains the completion gate even after a review passes. Only a standalone direct reply such as `OK` can approve; conditional replies and model-injected input cannot. Decision questions need an actual answer, not `OK / NG`.
+- Reopening the same Pi session automatically restores its matching non-terminal run and redisplays any pending proposal; restoration alone does not start work. If a required model is unavailable, the run stays paused with a warning in the conversation language and retries once on the next user input or session restore. `/prewalk off` can always end routing, including while paused. Stopped and completed runs are terminal: they do not resume, block later tool use, record later usage or progress, or update the plan view.
+- Human-facing plans and revisions follow the session conversation, with an explicit user language preference taking priority. A short reply such as `OK` or a command does not imply English. Automated tests can verify language selection and prompting, but cannot guarantee that a real model will always generate text in the requested language; check the actual plan text as well. Pi's status line shows `Plan → First edit → Build → Review → Done` in English, highlights only the current stage, and dims all other stages. `Awaiting approval` appears only while waiting; `F:`/`C:` show the Frontier/Cheap model names without provider prefixes, and `T:` shows the current thinking level. `/prewalk status` shows the full model IDs.
+- Non-context session custom entries are the canonical structured TaskState and audit record. While routing is active, `.temp-local/workflow-plan.md` is a human-facing view generated from that state, not an independent source of authority. For ordinary planning without Prewalk routing, use the per-session workspace described below. Escalation retains the same session trajectory while rebuilding bounded relevant context. There is no guarantee that a provider switch preserves a model's private internal state.
+
+Claude Code and Codex can follow the same planning and approval principles manually, but they do not have automatic routing, and a separate model session is not guaranteed to share the same conversation trajectory.
 
 `skills/harness-workflow/` captures the article's reusable role split: Explore, Planner, Worker, Critic, and Promoter. Only the Skill allowlist at the top of `bootstrap` is linked into each tool; add a name there to distribute another skill. Canonical sources are used by default, while explicit-only skills use the tool-specific sources described above. The harness ships no environment-specific skills or model choices.
 
@@ -145,28 +168,22 @@ Ordinary skills retain the absolute directory in the conversation and handoff co
 
 Plan headings, explanatory prose, and diagram labels use Japanese; paths, commands, and identifiers retain their original form. Existing artifacts such as `.temp-local/workflow-plan.md` are not automatically moved or deleted. This isolates scratch artifacts; concurrent source-code edits still need separate worktrees or another isolation mechanism.
 
-After writing a plan, the ordinary Planner invokes `skills/planning/scripts/show-workflow-plan.mjs` once. Unsupported environments and launch failures are silent and do not interrupt the approval gate. This display integration does not apply to Prewalk.
+When the ordinary Planner writes a plan, Herdr App opens a Markdown preview to the right ([one-time setup](skills/planning/herdr-app/README.md)). Herdr CLI continues to use `herdr-file-viewer`.
 
-- **Herdr App**: With `herdr-app`, `hc`, and `node` available and the mod below installed, the plan opens to the right of the focused caller terminal in the visible local tab. The helper verifies the plan against that terminal's working directory. The native Markdown preview refreshes when the plan is saved. Mermaid remains a code block rather than a diagram. If the split takes focus, the helper tries to restore it to the caller. The App checks status, splits, and restores focus in separate operations, so a tab or pane switch during those operations may not stick.
-- **Herdr CLI**: An enabled `herdr-file-viewer` opens the plan as before. Press `r` if it doesn't refresh automatically. Styled Markdown may require `glow`, and Git-ignored filenames can appear in the viewer tree.
+Checks: `node --test tests/show-workflow-plan_test.mjs tests/session-workspace_test.mjs`, `node tests/prewalk_test.mjs`, `node --test tests/prewalk_adapter_test.mjs tests/prewalk_runtime_test.mjs tests/prewalk_routing_test.mjs`, `node tests/prewalk-workspace_test.mjs`, and `bash tests/bootstrap_test.sh`.
 
-Install the Herdr App mod from the harness root (verified on Herdr App 0.1.18). These first-time installation commands do not overwrite an existing directory of the same name.
+## Per-environment settings (AGENTS.local.md)
 
-```sh
-src=skills/planning/herdr-app/mods/workflow-plan-preview
-mods="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}/mods"
-herdr-app check "$src" && mkdir -p "$mods" &&
-  mkdir "$mods/workflow-plan-preview" &&
-  cp "$src/main.js" "$src/read-plan.js" "$src/mod.json" "$mods/workflow-plan-preview/"
-```
+Settings that differ per machine or environment can be layered onto `AGENTS.md` by placing an `AGENTS.local.md` file in the harness root. The file is gitignored and never committed. A template is provided as `AGENTS.local.md.example`.
 
-Set `HERDR_WORKFLOW_PLAN_VIEWER=off` to disable the integration. To diagnose or explicitly reopen a plan, run `node <planning-skill>/scripts/show-workflow-plan.mjs --diagnose <absolute-plan-path>` or `node <planning-skill>/scripts/show-workflow-plan.mjs --retry <absolute-plan-path>`. Before retrying, check that a viewer pane has not already opened.
-
-Checks: `node --test tests/show-workflow-plan_test.mjs tests/workflow-plan-preview_test.mjs tests/session-workspace_test.mjs`, `node tests/prewalk_test.mjs`, `node --test tests/prewalk-adapter_test.mjs`, and `bash tests/bootstrap_test.sh`.
+- The "Local Environment Settings" section of `AGENTS.md` instructs agents to read and apply the file when it exists. In Claude Code, the `@AGENTS.local.md` line in that section also loads it at launch.
+- The bootstrap links the file next to each tool's instructions (`~/.claude/`, `~/.codex/`, `~/.pi/agent/`) only while it exists. No links are created while it is absent, and re-running the bootstrap after deleting the file removes the leftover links.
+- Write only machine-specific paths, tool locations, and facts about that environment. Never put secrets in it, and keep it short: it loads into every session.
+- The local file takes precedence only for machine-specific facts; it cannot override the shared safety, approval, or Git rules.
 
 ## Existing machine-specific configuration
 
-The bootstrap deliberately does not modify `~/.codex/config.toml`, Claude settings, Pi settings, authentication, hooks, agents, or prompts. It adds only the reviewed shared Skills and the reviewed Pi Prewalk extension as symlinks. Repository-specific `AGENTS.md` and `CLAUDE.md` files continue to apply according to each tool's normal precedence rules.
+The bootstrap deliberately does not modify `~/.codex/config.toml`, Claude settings, Pi settings, authentication, hooks, agents, or prompts. It adds only the reviewed shared Skills and the reviewed Pi Prewalk extension as symlinks (plus the `AGENTS.local.md` links described above, when that file exists). Repository-specific `AGENTS.md` and `CLAUDE.md` files continue to apply according to each tool's normal precedence rules.
 
 When working inside this repository, the same `AGENTS.md` may be discovered once globally and once as project guidance. This is harmless, but other repositories are the normal working location for this harness.
 
