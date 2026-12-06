@@ -54,6 +54,16 @@ Example: For "Change the template," the assistant proposes "Editable fields
 clearly show what to enter, while fixed headings stay unchanged," explains that
 only replaceable content would change, and asks whether that captures the goal.
 
+## Displaying Long File Names
+
+When a user interface shortens a long file name or path, the middle is
+truncated and both the beginning and the end stay visible, rather than
+cutting off the end. The end often carries the extension or the part that
+distinguishes otherwise similar names.
+
+Example: `annual-report-2026-final-version.pdf` displays as
+`annual-report-20…version.pdf`, not `annual-report-2026-fina…`.
+
 ## Accumulating Confirmed Judgments
 
 Each entry describes the relevant situation, the user's preferred judgment,
