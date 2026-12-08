@@ -73,7 +73,7 @@ The license texts are preserved in `skills/yomiyasu/LICENSE` and `skills/yomiyas
 ## unslop
 
 - Source: https://github.com/heydamir/unslop
-- Upstream revision: `620163eedb3529d9cd23a3994ed8d287d06f760d`
+- Upstream revision: `8091f22aaf303843caf45528541f746b4767e3de`
 - Installed source record: `skills/unslop/`
 - License: CC BY 4.0
 - Copyright: Damir Sokolovsky
@@ -84,8 +84,8 @@ The CC BY 4.0 license text is preserved in `LICENSES/heydamir-unslop-CC-BY-4.0.t
 ## modern-web-guidance and chrome-extensions
 
 - Source: https://github.com/GoogleChrome/modern-web-guidance
-- Upstream revision: `2b4aa13a72dd47cd135b06ce5abfccd92e19b24f`
-- Upstream release: `v1.0.2`
+- Upstream revision: `9eb7c2884b645e85d6da1731fcaa96f5146f01a6`
+- Upstream release: `v1.0.3`
 - Installed source records: `skills/modern-web-guidance/` and `skills/chrome-extensions/`
 - License: Apache License 2.0
 - Copyright: Google (the upstream LICENSE is the standard Apache License 2.0 text with an unfilled copyright appendix)
