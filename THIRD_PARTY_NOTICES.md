@@ -4,7 +4,8 @@
 
 - Source: https://github.com/vercel-labs/skills
 - Upstream revision: `a80e4c9d12d607631249d4d7d059f835d4b2f13a`
-- Installed source record: `skills/find-skills/SKILL.md`
+- Installed source record: `archive/skills/find-skills/SKILL.md`
+- Status: archived on 2026-12-09 (skill inventory review). No longer distributed and no longer tracked by the weekly upstream check; this entry is kept for provenance only.
 - Original installer content hash: `3013fdeb8a11b10b1eb795ec3ae8bfca38f7c26d`
 - License: MIT
 - Copyright: 2026 Vercel, Inc.
@@ -39,7 +40,8 @@ The MIT license text is preserved in `LICENSES/ayghri-i-have-adhd-MIT.txt`.
 
 - Source: https://github.com/affaan-m/ECC
 - Upstream revision: `4adeee6732a12d1540f49a4d50a38ce8c97f9a53`
-- Installed source records: `skills/security-review/SKILL.md` and `skills/tdd-workflow/SKILL.md`
+- Installed source records: `archive/skills/security-review/SKILL.md` and `archive/skills/tdd-workflow/SKILL.md`
+- Status: archived on 2026-12-09 (skill inventory review). No longer distributed and no longer tracked by the weekly upstream check; this entry is kept for provenance only.
 - Provenance: the original local bodies match upstream initial release `45959c326ee2fb91a72b906c7cf32e204baf4c5e`, except for intentional package-manager adaptations. This establishes a source match; the original installation revision was not recorded.
 - License: MIT
 - Copyright: 2026 Affaan Mustafa
@@ -51,10 +53,11 @@ The MIT license text is preserved in `LICENSES/affaan-m-ECC-MIT.txt`.
 
 - Source: https://github.com/cloudflare/security-audit-skill
 - Upstream revision: `c1c8a8c1471069fb0e188eeaff69b8e8db6564a8`
-- Installed source record: `skills/security-audit/`
+- Installed source record: `archive/skills/security-audit/`
 - License: MIT
 - Copyright: 2025-2026 Cloudflare, Inc.
-- Local changes: none; registered in the harness bootstrap allowlist.
+- Local changes: none.
+- Status: archived on 2026-12-09 (skill inventory review). Removed from the harness bootstrap allowlist; no longer distributed and no longer tracked by the weekly upstream check. This entry is kept for provenance only.
 
 The MIT license text is preserved in `LICENSES/cloudflare-security-audit-skill-MIT.txt`.
 
@@ -93,4 +96,4 @@ The CC BY 4.0 license text is preserved in `LICENSES/heydamir-unslop-CC-BY-4.0.t
 
 The Apache License 2.0 text is preserved in `LICENSES/GoogleChrome-modern-web-guidance-Apache-2.0.txt`.
 
-The remaining skills were migrated from pre-existing personal configuration. Their upstream provenance was not recorded in the original local setup; review provenance before publishing this repository publicly.
+The remaining skills were migrated from pre-existing personal configuration. Their upstream provenance was not recorded in the original local setup; review provenance before publishing this repository publicly. Of these, `mise-add`, `source-command-pr-review-check`, and `source-command-respond-to-review` were archived on 2026-12-09 under `archive/skills/` (skill inventory review); they were not distributed before archiving either.
