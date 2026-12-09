@@ -55,7 +55,8 @@ If `AGENTS.local.md` exists in the harness root (the directory containing the ca
 
 ## Herdr process visibility
 
-- When Herdr Core and the desktop app are available, user-facing development servers and log monitors run in visible split panes so users can see their output and stop them by closing the pane. Run servers in the foreground of their pane; respect an explicit request to keep them hidden.
+- Primary work that users may watch or steer, including independent parallel work, user-facing development servers, and log monitors, runs in named tabs opened with `focus: false` in the caller's verified Herdr space, leaving the user's selected view unchanged. Servers run in the foreground of their tab so users can see the output and stop them by closing the tab. Use the `hc` skill to verify the destination; never use the currently active view as a fallback.
+- Reviews and bounded research do not open new tabs. Herdr work requested to stay hidden, requiring Core parent lifetime, or lacking a safe display target stays in the verified caller's background; report its address and any display limitation.
 - Long internal tests, builds, and CI watches run in named Herdr Core background terminals when available, with their results and logs retrievable. The main agent stays available rather than waiting through a long fixed sleep.
 - On CI completion, the main agent verifies and reports the outcome. On failure, it inspects the relevant logs and summarizes the likely cause; fixes or reruns belong to the task only when already authorized.
 
