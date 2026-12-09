@@ -440,6 +440,7 @@ SKILL_ALLOWLIST=(
   unslop
   modern-web-guidance
   chrome-extensions
+  goal-prompt
 )
 EXPLICIT_SKILL_ALLOWLIST=(
   understand
