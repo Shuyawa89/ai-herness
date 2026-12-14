@@ -147,7 +147,14 @@ Claude Code と Codex では同じ計画・承認の考え方を手動で適用�
 `skills/harness-workflow/` は、記事から再利用できる役割分担（Explore、Planner、Worker、Critic、Promoter）をまとめたもの。配布する Skill は `bootstrap` 冒頭の allowlist のみ。追加したい skill はそこに名前を加える。通常は正本をそのまま配布し、明示呼び出し限定の Skill には上記の tool-specific source を使う。ハーネスは環境固有の skill もモデル選択も Git に含まない。
 
 
-現在の依頼の言葉が役割と Skill を一つ選ぶ。`/workflow` のようなコマンド語彙は強制しない。Planner の承認と完了判断は会話の中で人間が行う gate であり、実装フェーズへ切り替える。
+## 作業の進め方
+
+明確で局所的な低リスクの変更は、会話で目的と確認方法を伝え、そのまま実装・検証する。複雑な依存関係、重要な設計判断、高リスクの変更、明示的な計画依頼では、理由・進捗・検証方法を計画書に残し、人間の承認後に実装する。どちらも完了は人間が確認する。
+
+テストがなければ、安全な環境で対象の API や画面を直接確認し、未検証の挙動を明記する。独立レビューは高リスク、重要な設計判断、明示依頼のときに行う。再確認は修正箇所とその影響に絞る。
+
+単発の確認には標準のサブエージェント、追加依頼が続く実装には hc が向く。委譲後の修正は同じ担当に送り、親は未着や古い完了報告を確認する。
+
 
 ## セッション専用の作業フォルダ
 
@@ -176,16 +183,17 @@ Pi ではモデルが `prewalk_workspace` ツールに短い作業名を渡し�
 
 ## 環境ごとの設定（AGENTS.local.md）
 
-マシンや環境ごとに異なる設定は、harness のルートに `AGENTS.local.md` を置くと `AGENTS.md` へ追加で読み込まれる。このファイルは `.gitignore` 対象でコミットされない。雛形は `AGENTS.local.md.example`。
+`./bootstrap` はハーネス直下に `AGENTS.local.md` がなければ [初期設定](AGENTS.local.md.example) を作成し、Claude Code、Codex、Pi の指示ファイルの隣にリンクする。既存ファイルは保持する。`--dry-run` と `--check` は書き込まない。このファイルは Git 管理外で、秘密情報は含めない。
 
-- `AGENTS.md` の「Local Environment Settings」の節が、ファイルが存在すれば読んで適用するよう指示している。Claude Code では同節の `@AGENTS.local.md` の行により起動時に読み込まれる
-- `./bootstrap` は、ファイルが存在するときだけ `~/.claude/`、`~/.codex/`、`~/.pi/agent/` の各指示ファイルの隣へリンクする。ファイルが無い間はリンクも作られない。ファイルを削除して bootstrap を再実行すると、残ったリンクは片付けられる
-- 書くのはマシン固有のパス、ツールの在りか、その環境だけの事情に限る。秘密情報は書かない。毎セッション読み込まれるので短く保つ
-- ローカル設定が優先するのはマシン固有の事実についてだけであり、共有側の安全・承認・Git のルールは上書きできない
+1. 各端末で `native`（標準サブエージェント）と `pi`（hc 経由の Pi）の `decision`（要件・設計・重要なレビュー）と `execution`（調査・実装・検証）を設定する。
+2. `default` の `null` を自動選択できるモデル ID に置き換える。`null` のままなら自動選択しない。`explicit` には本人が明示したときだけ許可する ID を入れる。例として Pi の判断担当なら `{"default":"example/planner","explicit":["example/alternate"]}`。Pi は完全な `provider/model`、標準機能は各ツールの ID を使う。
+3. コードブロックの先頭を `json` から `harness-models` に変えて有効化する。既存ファイルには雛形のブロックを一つだけ追加する。
+
+hc と標準機能は指示に基づいて選択する。指定や確認のできないモデルに判断を任せない。ローカル設定は安全・承認・Git のルールを上書きできない。
 
 ## 既存のマシン固有設定
 
-bootstrap は `~/.codex/config.toml`、Claude の設定、Pi の設定、認証、hooks、agents、prompts を意図的に変更しない。追加するのはレビュー済みの共有 Skill とレビュー済みの Pi Prewalk extension の symlink のみ（これに加えて、上記の `AGENTS.local.md` が存在する場合のリンク）。リポジトリ固有の `AGENTS.md` と `CLAUDE.md` は、各ツールの通常の優先順位ルールに従って適用される。
+bootstrap は `~/.codex/config.toml`、Claude の設定、Pi の設定、認証、hooks、agents、prompts を意図的に変更しない。リポジトリ固有の `AGENTS.md` と `CLAUDE.md` は、各ツールの通常の優先順位ルールに従って適用される。
 
 このリポジトリ内で作業するとき、同じ `AGENTS.md` がグローバルとプロジェクトの両方として検出されることがある。これは無害だが、この harness の通常の作業場所は他のリポジトリである。
 

@@ -451,15 +451,16 @@ EXPLICIT_SKILL_ALLOWLIST=(
 add_link "$HARNESS_USER_HOME/.claude/CLAUDE.md" "$INSTRUCTIONS_FILE" "instructions"
 add_link "$HARNESS_USER_HOME/.codex/AGENTS.md" "$INSTRUCTIONS_FILE" "instructions"
 add_link "$HARNESS_USER_HOME/.pi/agent/AGENTS.md" "$INSTRUCTIONS_FILE" "instructions"
-# Machine-local instruction overlay: when AGENTS.local.md exists in the
-# harness root, link it beside each tool's instructions so the conditional
-# include declared in AGENTS.md resolves next to the loaded file. The file
-# itself is gitignored and is never created by bootstrap.
-if [ -f "$SCRIPT_DIR/AGENTS.local.md" ]; then
-  add_link "$HARNESS_USER_HOME/.claude/AGENTS.local.md" "$SCRIPT_DIR/AGENTS.local.md" "instructions"
-  add_link "$HARNESS_USER_HOME/.codex/AGENTS.local.md" "$SCRIPT_DIR/AGENTS.local.md" "instructions"
-  add_link "$HARNESS_USER_HOME/.pi/agent/AGENTS.local.md" "$SCRIPT_DIR/AGENTS.local.md" "instructions"
+LOCAL_SETTINGS="$SCRIPT_DIR/AGENTS.local.md"
+LOCAL_TEMPLATE="$LOCAL_SETTINGS.example"
+if path_exists "$LOCAL_SETTINGS"; then
+  [ -f "$LOCAL_SETTINGS" ] && [ ! -L "$LOCAL_SETTINGS" ] || fail "expected a regular file: $LOCAL_SETTINGS"
+else
+  [ -f "$LOCAL_TEMPLATE" ] && [ ! -L "$LOCAL_TEMPLATE" ] || fail "missing or unsafe template: $LOCAL_TEMPLATE"
 fi
+for tool_dir in .claude .codex .pi/agent; do
+  add_link "$HARNESS_USER_HOME/$tool_dir/AGENTS.local.md" "$LOCAL_SETTINGS" "instructions"
+done
 add_link "$HARNESS_USER_HOME/.pi/agent/extensions/ai-harness-prewalk.ts" "$PI_PREWALK_EXTENSION" "extension"
 add_link "$HARNESS_USER_HOME/.pi/agent/extensions/prewalk-core.mjs" "$PREWALK_CORE_MODULE" "extension"
 add_link "$HARNESS_USER_HOME/.pi/agent/extensions/prewalk-runtime.mjs" "$PREWALK_RUNTIME_MODULE" "extension"
@@ -487,6 +488,10 @@ load_stale_links
 
 if [ "$MODE" = "check" ]; then
   check_failed=0
+  if ! path_exists "$LOCAL_SETTINGS"; then
+    printf 'DRIFT missing %s\n' "$LOCAL_SETTINGS" >&2
+    check_failed=1
+  fi
   for ((index = 0; index < ${#LINK_PATHS[@]}; index++)); do
     if link_matches "${LINK_PATHS[$index]}" "${LINK_TARGETS[$index]}"; then
       printf 'OK    %s\n' "${LINK_PATHS[$index]}"
@@ -509,6 +514,9 @@ for ((index = 0; index < ${#LINK_PATHS[@]}; index++)); do
 done
 
 if [ "$MODE" = "dry-run" ]; then
+  if ! path_exists "$LOCAL_SETTINGS"; then
+    printf 'CREATE %s\n' "$LOCAL_SETTINGS"
+  fi
   for ((index = 0; index < ${#LINK_PATHS[@]}; index++)); do
     if link_matches "${LINK_PATHS[$index]}" "${LINK_TARGETS[$index]}"; then
       printf 'OK    %s\n' "${LINK_PATHS[$index]}"
@@ -547,6 +555,12 @@ for ((index = 0; index < ${#LINK_PATHS[@]}; index++)); do
 done
 
 write_managed_links
+
+# Create only after link installation succeeds. Never truncate concurrent edits.
+if ! path_exists "$LOCAL_SETTINGS"; then
+  (set -C; cat "$LOCAL_TEMPLATE" > "$LOCAL_SETTINGS")
+  printf 'CREATE %s (set local model choices here)\n' "$LOCAL_SETTINGS"
+fi
 
 ROLLBACK_ACTIVE=0
 trap - ERR HUP INT TERM

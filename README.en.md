@@ -145,7 +145,15 @@ Claude Code and Codex can follow the same planning and approval principles manua
 
 `skills/harness-workflow/` captures the article's reusable role split: Explore, Planner, Worker, Critic, and Promoter. Only the Skill allowlist at the top of `bootstrap` is linked into each tool; add a name there to distribute another skill. Canonical sources are used by default, while explicit-only skills use the tool-specific sources described above. The harness ships no environment-specific skills or model choices.
 
-The current request's language selects one role and one Skill; the harness does not force a remembered `/workflow` command vocabulary. Planner approval and final completion remain conversational human gates. For substantial Pi implementation work, run `/prewalk` before the task to use the frontier-to-worker handoff.
+## Choosing a workflow
+
+For clear, local, reversible low-risk changes, state the outcome and verification in chat and proceed. For complex dependencies, material design choices, high risk or explicit planning requests, record reasons, progress and checks in a plan and obtain approval before implementation. Both paths require human completion approval.
+
+When tests are missing, exercise the affected API or UI safely and identify unverified behavior. Use independent review for high risk, significant design decisions or explicit requests. Recheck fixes and their effects only.
+
+Prefer native subagents for one-off checks and hc for ongoing work. Send follow-up edits to the same worker and check for missed messages or outdated results.
+
+
 
 ## Session workspaces
 
@@ -174,16 +182,17 @@ Checks: `node --test tests/show-workflow-plan_test.mjs tests/session-workspace_t
 
 ## Per-environment settings (AGENTS.local.md)
 
-Settings that differ per machine or environment can be layered onto `AGENTS.md` by placing an `AGENTS.local.md` file in the harness root. The file is gitignored and never committed. A template is provided as `AGENTS.local.md.example`.
+When missing, `./bootstrap` creates `AGENTS.local.md` in the harness root from the [defaults](AGENTS.local.md.example) and links it beside the Claude Code, Codex and Pi instructions. Existing settings are preserved. Neither `--dry-run` nor `--check` writes files. Keep this gitignored file free of secrets.
 
-- The "Local Environment Settings" section of `AGENTS.md` instructs agents to read and apply the file when it exists. In Claude Code, the `@AGENTS.local.md` line in that section also loads it at launch.
-- The bootstrap links the file next to each tool's instructions (`~/.claude/`, `~/.codex/`, `~/.pi/agent/`) only while it exists. No links are created while it is absent, and re-running the bootstrap after deleting the file removes the leftover links.
-- Write only machine-specific paths, tool locations, and facts about that environment. Never put secrets in it, and keep it short: it loads into every session.
-- The local file takes precedence only for machine-specific facts; it cannot override the shared safety, approval, or Git rules.
+1. On each machine, configure `native` for built-in subagents and `pi` for Pi via hc. Use `decision` for requirements, design and substantive review, and `execution` for research, implementation and checks.
+2. Replace `null` in `default` with an automatic model ID or leave it unset to disable automatic selection. List additional IDs under `explicit` only for direct user selection. A Pi decision example is `{"default":"example/planner","explicit":["example/alternate"]}`. Use full `provider/model` IDs for Pi and tool-specific IDs for native agents.
+3. Change the opening code fence from `json` to `harness-models` to activate the policy. For existing files, add just one such block from the template.
+
+Native and hc model choices follow instructions. Keep decisions with verified models. Local settings cannot override safety, approval or Git rules.
 
 ## Existing machine-specific configuration
 
-The bootstrap deliberately does not modify `~/.codex/config.toml`, Claude settings, Pi settings, authentication, hooks, agents, or prompts. It adds only the reviewed shared Skills and the reviewed Pi Prewalk extension as symlinks (plus the `AGENTS.local.md` links described above, when that file exists). Repository-specific `AGENTS.md` and `CLAUDE.md` files continue to apply according to each tool's normal precedence rules.
+The bootstrap deliberately does not modify `~/.codex/config.toml`, Claude settings, Pi settings, authentication, hooks, agents, or prompts. Repository-specific `AGENTS.md` and `CLAUDE.md` files continue to apply according to each tool's normal precedence rules.
 
 When working inside this repository, the same `AGENTS.md` may be discovered once globally and once as project guidance. This is harmless, but other repositories are the normal working location for this harness.
 

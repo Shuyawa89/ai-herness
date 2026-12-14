@@ -43,11 +43,16 @@ If `AGENTS.local.md` exists in the harness root (the directory containing the ca
 
 @AGENTS.local.md
 
+## Delegation
+
+- `AGENTS.local.md` in the canonical harness root defines this machine's model choices. Use `native` for built-in subagents and `pi` for Pi workers. A role's `default` is automatic, `explicit` requires the user's choice for this task. Never substitute a different provider, billing route or unverified model.
+- Reserve requirements, design, scope changes and substantive review verdicts for a permitted `decision` model. An `execution` model can investigate, implement a settled request, run checks and return evidence. These limits apply to parents, children and further delegations. If no permitted decision maker is available, hold the decision and report it.
+- Prefer a verified native subagent for a bounded check and `hc` for ongoing delegated work. Keep one writer per change. Route follow-up edits to the same worker until an explicit handoff. Questions and status requests do not transfer ownership.
+
 ## Workflow
 
 - Inspect relevant files and existing changes before editing.
 - Preserve user changes and avoid unrelated modifications.
-- For complex or risky work, state and maintain a short plan.
 - Delegate bounded work to specialized agents when supported and beneficial.
 - Parallelize independent work while assigning clear ownership and avoiding edit conflicts.
 - Prefer reversible changes limited to the agreed goal. Avoid unrelated reordering, renaming, formatting, or opportunistic refactoring; seek approval before expanding scope. Minimal changes must still include necessary fixes and tests.
@@ -66,32 +71,40 @@ An explicit invocation of `understand` or `design-check` is outside the Session
 Arc. Use only that Skill for the current request; do not select or announce a
 role, and do not combine it with `explore` or `planning`.
 
-For other substantial work, identify one current role. Do not combine roles in
-one response.
+For a clear, local, low-risk, reversible implementation request, briefly state
+the outcome and how to check it, then implement and verify in the same turn.
+Skip the role announcement, plan file, preview and planning approval. A question
+or review alone does not authorize edits.
 
-- **Explorer**: requests to inspect, investigate, or understand. Use the `explore` Skill; report facts and unknowns only.
-- **Planner**: requests for an approach or design. Use the `planning` Skill; write a DAG to `<session-workspace>/workflow-plan.md` and wait for approval before implementation.
-- **Worker**: requests to implement or fix an approved task. Use the `worker` Skill. Use Prewalk only when the user explicitly requests it (for example, the Pi `/prewalk` command or an explicit instruction to use Prewalk); never start Prewalk on your own judgment that the work is unfamiliar or substantial.
-- **Critic**: requests to review or verify. Use the `critic` Skill and review from evidence, not intent.
-- **Promoter**: requests to communicate verified work. Use the `promoter` Skill only after a Critic pass.
+Use detailed planning for complex dependencies, material design decisions,
+high risk (including authorization changes of any size), or explicit planning
+requests. If these emerge during work, stop before the affected change and
+obtain approval for the plan. Keep decisions, reasons and progress in the plan.
 
-Start responses routed through the Session Arc by naming the selected role (for
-example, "Worker で開始します"). When the role changes mid-task, announce the
-switch (for example, "Critic に切り替えます") before acting as the new role.
+For detailed work and standalone investigations or reviews, announce one
+current role per response (e.g. "Worker で開始します") and announce changes.
 
-A new request does not resume an unfinished plan unless the user explicitly refers to its plan file. Human approval is required at the Planner gate and before declaring completion.
+- **Explorer** uses `explore` to report findings and unknowns.
+- **Planner** uses `planning` to write a DAG to `<session-workspace>/workflow-plan.md` and waits for human approval.
+- **Worker** uses `worker` for implementation and self-verification.
+- **Critic** uses `critic` for independent review when requested, when risk is high or when significant design decisions are involved.
+- **Promoter** uses `promoter` only after a Critic pass.
+
+Start Prewalk only on explicit request. Never resume an unfinished plan on a new
+request unless the user names its file. Human approval is required before
+declaring completion in either workflow.
 
 ## Session Workspace
 
 - Each independent session has one project-local workspace at `.temp-local/sessions/YYYYMMDD-HHMMSS-short-description/`. The short description names the work in lowercase English words separated by hyphens; timestamps use local time. Name collisions receive numeric suffixes such as `-2`; UUIDs are unnecessary.
-- Before the first plan or scratch artifact, atomically allocate the directory with `node <canonical-harness-root>/skills/planning/scripts/session-workspace.mjs <absolute-project-directory> <short-description>`, resolving the harness root from this file's canonical source. Pi's `prewalk_workspace` tool provides the same allocation.
-- Plans, notes, and verification artifacts belong inside that workspace. The returned absolute directory and exact plan path remain in the session context and accompany child-agent and role handoffs. Rearming, resuming, and context compaction preserve that explicit path; a missing path is recovered from the session's own records or clarified with the user, never inferred from the latest folder.
+- Before the first file-based plan or scratch artifact, atomically allocate the directory with `node <canonical-harness-root>/skills/planning/scripts/session-workspace.mjs <absolute-project-directory> <short-description>`, resolving the harness root from this file's canonical source. Pi's `prewalk_workspace` tool provides the same allocation.
+- Plans, notes, and verification artifacts belong inside that workspace. The returned absolute directory and the exact plan path, when present, remain in the session context and accompany child-agent and role handoffs. Rearming, resuming, and context compaction preserve that explicit path; a missing path is recovered from the session's own records or clarified with the user, never inferred from the latest folder.
 - Independent new sessions allocate separate directories. A new task in the same session preserves earlier approved plans before writing a fresh plan; their presence does not authorize resuming them. Existing legacy artifacts are preserved. Workspace separation does not isolate concurrent source-code edits.
 
 ## Development
 
 - For behavior changes, write or update tests first when practical.
-- Run focused tests before broader validation.
+- Run required checks and choose the smallest additional check that demonstrates the requested outcome. Start focused. Without tests, exercise the changed behavior safely through an API or UI when possible. Weigh regression risk against maintenance cost before adding permanent end-to-end tests.
 - Maintain at least 80% coverage where the project measures coverage; do not invent coverage claims.
 - Favor immutable data, explicit error handling, small modules, and established project patterns.
 - Add comments only when needed to explain intent that the code does not make clear. Explain why the code exists and, when relevant to maintenance, why an alternative was rejected; do not narrate obvious operations or mechanically add comments everywhere.
@@ -115,5 +128,6 @@ A new request does not resume an unfinished plan unless the user explicitly refe
 
 - Run applicable tests, type checks, linting, and builds.
 - Report any required user decision first, then changes, evidence against acceptance criteria, and remaining risks or unverified items. Distinguish verified facts from assumptions; do not treat missing verification as a pass.
-- Before asking for human completion approval, provide a review packet: a concise summary of the outcome and changed paths, passing and missing checks, and concrete items for the user to inspect or try with the expected result. State which remaining risks or boundary decisions need their judgment, then ask them to approve completion or request revisions. Never ask for approval without saying what it covers.
+- For lightweight changes, briefly report the change, evidence and any gaps, then ask for completion approval or revisions.
+- For detailed work, provide a review packet: a concise summary of the outcome and changed paths, passing and missing checks, and concrete items for the user to inspect or try with the expected result. State which remaining risks or boundary decisions need their judgment, then ask them to approve completion or request revisions. Never ask for approval without saying what it covers.
 - Consider the task complete only when requirements are met and relevant checks pass.

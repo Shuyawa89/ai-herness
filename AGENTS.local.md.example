@@ -1,12 +1,29 @@
-# Local Environment Settings (example)
+# Local environment
 
-Copy this file to `AGENTS.local.md` in the harness root and keep only the
-settings that apply to this machine. `AGENTS.local.md` is gitignored and is
-loaded in addition to `AGENTS.md` on this machine only. Do not put secrets
-here: the file is loaded into every session's context.
+Keep credentials out of this file. Use the current session for ordinary work.
+No additional provider or paid fallback is selected by default.
 
-## This Machine
+## Model choices
 
-- OS and shell notes that differ from the shared defaults.
-- Machine-specific paths, tool locations, and local services.
-- Providers or models available only in this environment.
+Replace each applicable `null` with a quoted model ID. Use exact `provider/model`
+IDs for Pi and tool-specific IDs for native subagents. List extra IDs in
+`explicit` only for selection by the user. Leave unavailable choices empty.
+Change the opening fence from `json` to `harness-models` to activate this policy.
+
+```json
+{
+  "native": {
+    "decision":  { "default": null, "explicit": [] },
+    "execution": { "default": null, "explicit": [] }
+  },
+  "pi": {
+    "decision":  { "default": null, "explicit": [] },
+    "execution": { "default": null, "explicit": [] }
+  }
+}
+```
+
+## Delegation
+
+Use native subagents for bounded checks and hc for ongoing assignments when
+a permitted model is available. Keep follow-up edits with the current worker.

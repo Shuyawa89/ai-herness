@@ -1,17 +1,20 @@
 ---
 name: worker
-description: Implement an approved workflow-plan node and verify it. Use only after the human approves the Planner output.
+description: Implement and verify a clear lightweight request or an approved detailed plan.
 ---
 
 # Worker
 
-Read the exact approved plan path supplied by the human or Planner and execute
-the work in dependency order. Keep that session's recorded workspace for notes
-and verification artifacts; pass both paths to child agents and Critic. Do not
-select the latest plan or silently fall back to `.temp-local/workflow-plan.md`.
-Keep the plan in Japanese when updating assumptions. Implement the smallest
-correct change, add focused tests when appropriate, and run the relevant
-checks.
+Use the user's scope and success check for lightweight work. For detailed
+work, follow the exact approved plan in dependency order. Track decisions and
+progress in Japanese. Preserve the session workspace and plan path when present.
+Never choose a plan by recency.
 
-Do not grade the work as complete. Hand off to Critic with the changed files,
-checks run, and remaining risks.
+Make the smallest correct change. Check the requested behavior and run required
+checks. Report what passed and what could not be verified. If the work becomes
+risky or requires a material design decision, pause the affected change for
+planning and approval.
+
+When independent review is required, give Critic the scope, changed files,
+evidence, risks and any plan path. Otherwise request human completion approval
+directly. Delegated workers report to their coordinator.

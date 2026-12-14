@@ -5,8 +5,7 @@ description: Coordinate substantial work through Explore, Planner, Worker, Criti
 
 # Harness Workflow
 
-This Skill is a map, not a combined prompt. Select exactly one role for the
-current request, then use only that role's Skill.
+Follow the lightweight or detailed path in AGENTS.md. Select only the role needed now.
 
 | User intent | Role | Skill |
 |---|---|---|
@@ -18,26 +17,15 @@ current request, then use only that role's Skill.
 
 ## Flow
 
-```text
-Explorer -> Planner -> [human approves] -> Worker -> Critic
-                                                ^        |
-                                                +-- revise+
-Critic -> Promoter (only when useful) -> [human completes]
-```
+A lightweight implementation goes directly from the user's request to a short
+in-chat plan, implementation, verification and a concise completion approval.
+Detailed work uses Planner approval before Worker starts. Pass the exact
+session workspace and plan path when present. Preserve both across handoffs
+and restarts. Never infer the plan from folder recency.
 
-Each session keeps one explicitly recorded workspace under
-`.temp-local/sessions/YYYYMMDD-HHMMSS-short-description/`; numeric suffixes resolve
-name collisions. Planning's allocation helper (or Pi's `prewalk_workspace` tool)
-reserves a new directory atomically. Notes and verification artifacts stay there.
-The Planner writes `<session-workspace>/workflow-plan.md` in Japanese and stops
-for approval. Worker and Critic receive that exact path and the workspace;
-restarts and context compaction reuse the session's own recorded path, never the
-latest folder. Existing plans are preserved. The Worker follows the approved
-plan. For a substantial Worker task in Pi, the
+Use Critic for material design choices, high risk or an explicit review.
+One review covering the same evidence suffices. Only promote after Critic.
+For a substantial Worker task in Pi, the
 user may run `/prewalk`; the frontier model (first model in the machine-local
 Prewalk config) makes the plan and first source change, then hands the same
 session to the cheaper second model.
-
-Do not load every role Skill preemptively. A new request starts in the role its
-language indicates; it resumes a previous plan only when the user names that
-plan.

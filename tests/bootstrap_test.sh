@@ -2,8 +2,7 @@
 
 set -Eeuo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-BOOTSTRAP="$REPO_ROOT/bootstrap"
+SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/ai-harness-tests.XXXXXX")"
 
 cleanup() {
@@ -14,6 +13,12 @@ cleanup() {
 }
 
 trap cleanup EXIT
+
+# Install only from an isolated checkout without private machine settings.
+REPO_ROOT="$TEST_ROOT/source"
+mkdir "$REPO_ROOT"
+cp -R "$SOURCE_ROOT"/{AGENTS.md,AGENTS.local.md.example,bootstrap,skills,skill-variants,extensions} "$REPO_ROOT/"
+BOOTSTRAP="$REPO_ROOT/bootstrap"
 
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
@@ -66,8 +71,14 @@ test_fresh_install_backup_and_idempotency() {
   printf '%s\n' 'legacy instructions' > "$user_home/.claude/CLAUDE.md"
   cp -R "$REPO_ROOT/skills/explore" "$user_home/.claude/skills/explore"
 
+  run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" --dry-run > "$case_root/dry.txt"
+  grep -Fq "CREATE $canonical_repo/AGENTS.local.md" "$case_root/dry.txt" || fail 'missing local setup preview'
+  expect_status 1 run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" --check
+  [ ! -e "$copied_repo/AGENTS.local.md" ] || fail 'preview or check wrote local settings'
   run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" > "$case_root/install-output.txt"
   grep -Fq 'Note: prewalk.json not found' "$case_root/install-output.txt" || fail 'missing prewalk config reminder'
+  cmp "$copied_repo/AGENTS.local.md.example" "$copied_repo/AGENTS.local.md" || fail 'incorrect defaults'
+  assert_link "$user_home/.codex/AGENTS.local.md" "$canonical_repo/AGENTS.local.md"
   run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" --check >/dev/null
 
   assert_link "$user_home/.claude/CLAUDE.md" "$canonical_repo/AGENTS.md"
@@ -119,23 +130,22 @@ test_fresh_install_backup_and_idempotency() {
   printf '{ "first_model": "provider-a/model-a", "second_model": "provider-b/model-b" }\n' > "$copied_repo/prewalk.json"
   run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" > "$case_root/second-output.txt"
   grep -Fq 'prewalk.json not found' "$case_root/second-output.txt" && fail 'reminder shown although prewalk config exists'
-
-  [ ! -L "$user_home/.claude/AGENTS.local.md" ] || fail 'AGENTS.local.md linked although the local file does not exist'
-  [ ! -L "$user_home/.codex/AGENTS.local.md" ] || fail 'AGENTS.local.md linked although the local file does not exist'
-  [ ! -L "$user_home/.pi/agent/AGENTS.local.md" ] || fail 'AGENTS.local.md linked although the local file does not exist'
-
   printf '%s\n' '# Local test settings' > "$copied_repo/AGENTS.local.md"
   run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" >/dev/null
+  grep -Fxq '# Local test settings' "$copied_repo/AGENTS.local.md" || fail 'bootstrap overwrote local settings'
   assert_link "$user_home/.claude/AGENTS.local.md" "$canonical_repo/AGENTS.local.md"
   assert_link "$user_home/.codex/AGENTS.local.md" "$canonical_repo/AGENTS.local.md"
   assert_link "$user_home/.pi/agent/AGENTS.local.md" "$canonical_repo/AGENTS.local.md"
   run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" --check >/dev/null
 
-  rm -f "$copied_repo/AGENTS.local.md"
+  rm "$copied_repo/AGENTS.local.md"
+  expect_status 1 run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" --check
+  ln -s missing "$copied_repo/AGENTS.local.md"
+  expect_status 1 run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root"
+  [ ! -e "$copied_repo/missing" ] || fail 'followed a dangling settings link'
+  rm "$copied_repo/AGENTS.local.md"
   run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" >/dev/null
-  [ ! -L "$user_home/.claude/AGENTS.local.md" ] || fail 'stale AGENTS.local.md link was not removed'
-  [ ! -L "$user_home/.codex/AGENTS.local.md" ] || fail 'stale AGENTS.local.md link was not removed'
-  [ ! -L "$user_home/.pi/agent/AGENTS.local.md" ] || fail 'stale AGENTS.local.md link was not removed'
+  cmp "$copied_repo/AGENTS.local.md.example" "$copied_repo/AGENTS.local.md" || fail 'defaults not restored'
 
   backup_count_before="$(find "$state_root/backups" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
   run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" >/dev/null
@@ -233,6 +243,7 @@ test_mid_install_failure_rolls_back() {
   printf '%s\n' 'blocks directory creation' > "$user_home/.codex"
 
   expect_status 1 run_bootstrap "$BOOTSTRAP" "$user_home" "$state_root"
+  [ ! -e "$REPO_ROOT/AGENTS.local.md" ] || fail 'failed install created machine settings'
   [ -f "$user_home/.claude/CLAUDE.md" ] || fail 'rollback did not restore the instruction file'
   [ ! -L "$user_home/.claude/CLAUDE.md" ] || fail 'rollback left a managed link'
   grep -Fq 'legacy instructions' "$user_home/.claude/CLAUDE.md" || fail 'rollback restored wrong content'
@@ -489,6 +500,7 @@ test_stale_cleanup_failure_rolls_back() {
   cp "$state_root/managed-links.tsv" "$case_root/managed-links.before.tsv"
   mv "$copied_repo/skills/explore" "$case_root/removed-explore"
   rm "$user_home/.pi/agent/AGENTS.md"
+  rm "$user_home/.pi/agent/AGENTS.local.md"
   rm "$user_home/.pi/agent/extensions/ai-harness-prewalk.ts"
   rm "$user_home/.pi/agent/extensions/prewalk-core.mjs"
   rm "$user_home/.pi/agent/extensions/prewalk-runtime.mjs"

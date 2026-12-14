@@ -1,6 +1,6 @@
 ---
 name: planning
-description: Turn explored work into a small, reviewable DAG. Use after Explore and before implementation of branchy or risky work.
+description: Write a detailed plan for complex, risky or explicitly requested planning work. Lightweight implementation uses an in-chat plan.
 ---
 
 # Planner
@@ -21,7 +21,7 @@ folder. A resumed session uses its own recorded path.
 Write the plan to `<session-workspace>/workflow-plan.md`, preserving earlier
 approved plans when starting an independent task in the same session. Plans use
 Japanese headings, explanatory prose, and diagram labels; paths, commands, and
-identifiers retain their original form. Keep the plan concise and reviewable.
+identifiers retain their original form. Record key decisions, their reasons and progress concisely.
 For work with dependencies, include Mermaid DAG nodes, their order, and a
 verification method per node.
 

@@ -5,26 +5,26 @@ description: Delegate work to Herdr Core when it needs a steerable terminal for 
 
 # Herdr delegation
 
-## Model configuration
+## Assignment and follow-up
 
-Replace the model values in this table when the environment changes; the routing and concurrency rules refer to tiers, not model names.
+Use the model roles in AGENTS.md and the canonical harness's AGENTS.local.md.
+Use the local `pi` role for Pi workers. Use `native` for one-off subagents in
+the same harness when their model can be selected and verified. A subscription
+or another harness must be explicitly permitted. Verify the account and model
+before launch. Report unavailable choices without switching billing routes.
 
-| Tier | Responsibility | Default Pi model |
-| --- | --- | --- |
-| 1 | Well-specified tasks, routine checks, and small fixes | `opencode-go/deepseek-v4.1-flash` |
-| 2 | Bounded research, implementation, and diagnosis with independent checks when warranted | `opencode-go/deepseek-v4.1-flash` |
-| 3 | Resolve conflicting evidence, clarify ambiguous requirements, and make difficult judgments | `opencode-go/glm-5.3` |
-| 4 | Complex multi-step reasoning and synthesis | `opencode-go/kimi-k3.1-pro` |
-| 5 | Especially difficult or high-impact judgments | `openai/gpt-6.2-sol` |
-| Exceptional escalation | Unresolved at Tier 5, or cases that clearly require unusually deep insight from the outset | `openai/gpt-6.2-astra` |
+Record the scope, acceptance checks, confirmed terminal address and latest
+outstanding request in the conversation and preserve them across handoffs.
+The coordinator handles questions and coordinates decisions. The assigned
+worker remains the sole writer and runs the checks. Return unresolved choices
+with evidence to an authorized decision maker. Further delegation follows the
+same model limits. Additional terminals require a bounded assignment from the
+parent. Keep parallel edits disjoint.
 
-## Assign work
-
-A separate terminal is useful when a worker needs to remain available for follow-up or human intervention, or when the task requires another harness. A separate output file alone is not a reason to use Herdr. Prefer native subagents for one-off work in the same harness, including independent checks that need no follow-up. Use Pi by default, including for Anthropic models available through a configured API provider. Use Claude Code when the task should use the Claude subscription or otherwise requires Claude Code. For subscription runs, verify auth and omit `--model` to use the installed default unless the user specifies a model; do not silently switch to billed API usage. Explicit harness and model requests take precedence; report unavailable choices rather than silently substituting them.
-
-Most work belongs in Tiers 1 and 2. Start at the tier that fits the task rather than walking through every tier. Escalate only after the parent identifies what remains unresolved, and carry forward the evidence and failed attempts. Authentication and permission blockers are not reasons to escalate. Usage economy is not a reason to skip useful delegations or checks at Tiers 1–3. Tier 4 is available for normal use without extra approval; by default, the parent runs at most one Tier 4 worker at a time and queues additional work.
-
-Assignments specify scope, deliverables, and acceptance checks. When research evidence is weak or conflicting, or an incorrect conclusion would have significant consequences, have two workers verify the same question independently by default. Give both the question and evidence requirements, not each other's findings. The parent compares sources and resolves or reports disagreements rather than treating agreement as proof. Each worker may use its own native subagents; starting more Herdr workers requires scope and a limit from its parent. The parent keeps parallel writes in non-overlapping scopes or in separate Git worktrees approved by the user, and owns the integrated result.
+Send changes to the same verified worker. Confirm receipt and include the latest
+request in the result before closing. If the worker exited or delivery is
+uncertain, inspect its state and diff before retrying. If recovery fails,
+agree on a handoff and confirm the old writer has stopped before editing.
 
 ## Check the launch target
 
