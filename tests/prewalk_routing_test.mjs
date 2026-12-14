@@ -191,3 +191,24 @@ test("fresh phase evidence and scope deltas use stable normalized revisions", ()
   assert.deepEqual(core.changedSinceBaseline({ "src/a": "old", "src/b": "same" }, { "src/a": "new", "src/b": "same", "src/c": "new" }), ["src/a", "src/c"])
   assert.deepEqual(core.changedSinceBaseline({ "src/a": "old" }, { "src/a": "old" }), [])
 })
+
+test("the generated plan view cannot invalidate approval, but source changes still do", () => {
+  const snapshot = { "src/main": "old" }
+  const withPlan = { ...snapshot, [core.PREWALK_PLAN_PATH]: "view" }
+  assert.equal(core.fingerprintSnapshot(snapshot), core.fingerprintSnapshot(withPlan))
+  assert.notEqual(core.fingerprintSnapshot(snapshot), core.fingerprintSnapshot({ ...withPlan, "src/main": "new" }))
+})
+
+test("local model blocks validate both roles and reject ambiguous settings", () => {
+  const role = { default: "test/model", explicit: ["other/model"] }
+  const pi = { decision: role, execution: role }
+  const fence = (body) => "```harness-models\n" + JSON.stringify(body) + "\n```"
+  const block = fence({ pi })
+  assert.equal(core.parseModelPolicy("# ordinary settings"), undefined)
+  assert.deepEqual(core.parseModelPolicy(block.replaceAll("\n", "\r\n")), pi)
+  for (const invalid of [block + "\n" + block, block.slice(0, -3), block.replace("test/model", "bare"),
+    block.replace("other/model", "test/model"), block.replace("decision", "unknown"), fence({ pi: { execution: role } }),
+    fence({ pi, native: false }), fence({ pi, other: true }), block.replace('{"pi":', '{"pi":{},"pi":')]) {
+    assert.throws(() => core.parseModelPolicy(invalid), /harness-models/)
+  }
+})

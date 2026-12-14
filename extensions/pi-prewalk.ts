@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { Type } from "typebox"
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
-import { parsePrewalkArgs, parsePrewalkConfig, PREWALK_PLAN_PATH, resolveRoutingConfig } from "./prewalk-core.mjs"
+import { checkModelRoles, ROUTING_DEFAULTS, parseModelPolicy, parsePrewalkArgs, parsePrewalkConfig, PREWALK_PLAN_PATH, resolveRoutingConfig } from "./prewalk-core.mjs"
 import { buildBoundedReviewMessages, createPrewalkRuntime } from "./prewalk-runtime.mjs"
 
 const harnessRoot = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))))
@@ -31,16 +31,47 @@ function getConfigSettings(settings: unknown) {
   const routing: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(input)) {
     const target = CONFIG_KEYS[key] ?? key
-    if (target in resolveRoutingConfig()) routing[target] = value
+    if (Object.hasOwn(ROUTING_DEFAULTS, target)) routing[target] = value
   }
   return resolveRoutingConfig(routing)
 }
 
-function readLocalConfig() {
+function localPolicy() {
+  const path = join(harnessRoot, "AGENTS.local.md")
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat) return undefined
+  if (!stat.isFile()) throw new Error("AGENTS.local.md must be a regular file")
+  return parseModelPolicy(readFileSync(path, "utf8"))
+}
+
+type ModelRoute = {
+  frontierModel: string
+  cheapModel: string
+  explicitModelCount?: number
+  policyRequired?: boolean
+}
+
+function verifyLocalRoute(ctx: ExtensionContext, route: ModelRoute) {
+  const policy = localPolicy()
+  if (route.policyRequired && !policy) throw new Error("Restore the harness-models block in AGENTS.local.md.")
+  checkModelRoles(policy, route.frontierModel, route.cheapModel, route.explicitModelCount)
+  if (!resolveModel(ctx, route.frontierModel) || !resolveModel(ctx, route.cheapModel)) {
+    throw new Error("A required model is unavailable.")
+  }
+}
+
+function readLocalConfig(args: string, explicitCount: number) {
+  const policy = localPolicy()
+  // Preserve the legacy two-argument escape hatch only without a role policy.
+  if (!policy && explicitCount === 2) return { models: parsePrewalkArgs(args), routing: getConfigSettings({}), policyRequired: false }
   const path = join(harnessRoot, "prewalk.json")
-  if (!existsSync(path)) return undefined
-  const data = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>
-  return { models: parsePrewalkConfig(data), routing: getConfigSettings(data) }
+  const data = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : undefined
+  const defaults = policy
+    ? { firstModel: policy.decision.default, secondModel: policy.execution.default }
+    : data === undefined ? undefined : parsePrewalkConfig(data)
+  const models = parsePrewalkArgs(args, defaults)
+  checkModelRoles(policy, models.firstModel, models.secondModel, explicitCount)
+  return { models, routing: getConfigSettings(data === undefined ? {} : data), policyRequired: !!policy }
 }
 
 function modelRef(model: { provider: string; id: string } | undefined) {
@@ -115,7 +146,7 @@ function approvalText(state: any, proposal: any) {
     : proposal.kind === "hard"
     ? `${label(state, "Current boundary", "現在の作業範囲")}:\n${contractSummary(state, state.hardContract).join("\n")}\n${label(state, "Boundary after change", "変更後の作業範囲")}:\n${contractSummary(state, { ...state.hardContract, ...proposal.patch }).join("\n")}`
     : proposal.kind === "final"
-      ? `${label(state, "Goal", "目的")}: ${state.goal}\n${label(state, "Changed files", "変更ファイル")}: ${display(state.changed_files)}\n${label(state, "Completed phases", "完了したフェーズ")}: ${display(state.completed)}\n${label(state, "Validation results", "検証結果")}: ${display(state.validation_results)}\n${label(state, "Pending work", "未完了の作業")}: ${display(state.pending)}`
+      ? `${label(state, "Goal", "目的")}: ${state.goal}\n${label(state, "Changed files", "変更ファイル")}: ${display(state.changed_files)}\n${label(state, "Completed phases", "完了したフェーズ")}: ${display(state.completed)}\n${label(state, "Validation results", "検証結果")}: ${display(Object.fromEntries(Object.entries(state.validation_results).map(([id, result]: [string, any]) => [id, result.status])))}\n${label(state, "Pending work", "未完了の作業")}: ${display(state.pending)}`
       : proposal.kind === "initial" ? planSummary(state, proposal.patch).join("\n") : display(proposal.patch)
   const response = proposal.kind === "decision"
     ? label(state, "Answer the question; a generic approval is not a decision.", "質問に回答してください。単なる承認では判断できません。")
@@ -126,17 +157,12 @@ function approvalText(state: any, proposal: any) {
 function statusLine(ctx: ExtensionContext, state: any, armed: { frontierModel: string; cheapModel: string } | undefined) {
   const names = state ?? armed
   if (!names) return undefined
-  const stages = ["Plan", "First edit", "Build", "Review", "Done"]
   const current = state?.stage === "frontier_plan" ? "Plan"
     : state?.stage === "frontier_initial" ? "First edit"
       : ["cheap", "cheap_pending"].includes(state?.stage) ? "Build"
         : ["frontier_review", "frontier_review_pending"].includes(state?.stage) ? "Review"
           : state?.stage === "complete" ? "Done" : undefined
   const number = (state?.phases ?? []).findIndex((phase: any) => phase.id === state?.currentPhaseId) + 1
-  const steps = stages.map((step) => {
-    const text = step === "Build" && number > 0 ? `Build (${number}/${state.phases.length})` : step
-    return step === current ? ctx.ui.theme?.fg("accent", ctx.ui.theme.bold(text)) ?? text : ctx.ui.theme?.fg("dim", text) ?? text
-  })
   const waiting = state?.stage === "awaiting_approval" ? "plan"
     : state?.stage === "awaiting_final_approval" ? "final"
       : state?.stage === "awaiting_human_approval" ? pendingProposal(state)?.kind === "plan" ? "plan revision" : "scope" : undefined
@@ -145,13 +171,10 @@ function statusLine(ctx: ExtensionContext, state: any, armed: { frontierModel: s
     : waiting ? `Awaiting approval (${waiting})`
       : state?.stage === "paused" ? "Paused" : state?.stage === "stopped" ? "Stopped"
       : !state ? "Armed" : undefined
-  const status = special ? ctx.ui.theme?.fg("accent", ctx.ui.theme.bold(special)) ?? special : undefined
-  const role = waiting || ["paused", "stopped", "complete"].includes(state?.stage) ? undefined : state?.role
-  const modelName = (ref: string) => ref.split("/").slice(1).join("/") || ref
-  const frontier = `${role === "frontier" ? ">" : ""}F:${modelName(names.frontierModel)}`
-  const cheap = `${role === "cheap" ? ">" : ""}C:${modelName(names.cheapModel)}`
-  const thinking = ctx.thinkingLevel ? `T:${ctx.thinkingLevel}` : undefined
-  return `Prewalk: ${[status, steps.join(" → "), `${frontier} ${cheap}`, thinking].filter(Boolean).join(" | ")}`
+  const progress = current === "Build" && number > 0 ? `Build (${number}/${state.phases.length})` : current
+  const text = special ?? progress ?? "Switching"
+  return `Prewalk: ${ctx.ui.theme?.fg("accent", ctx.ui.theme.bold(text)) ?? text}`
+
 }
 
 function writePlanView(ctx: ExtensionContext, state: any) {
@@ -215,7 +238,7 @@ export default function (pi: ExtensionAPI) {
   let activeModelSwitch: { userModel: ExtensionContext["model"] } | undefined
   let stoppingModel: { generation: number; model: ExtensionContext["model"] } | undefined
   let runtimeGeneration = 0
-  let armed: { frontierModel: string; cheapModel: string; routing: Record<string, unknown>; sessionId?: string } | undefined
+  let armed: (ModelRoute & { sessionId?: string }) | undefined
   let handledCurrentTurn = false
   let routingGeneration = 0
   let shownProposal: { runId: string; sessionId: string; workspace: string; id: string; baseRevision: string; hardRevision: number } | undefined
@@ -239,7 +262,7 @@ export default function (pi: ExtensionAPI) {
         notify(latestCtx, "Prewalk stopped: mandatory review context exceeds the budget", "error")
         return
       }
-      pi.sendMessage({ customType: "prewalk-routing", content, display: true, details: { runId: message.state.runId, stage: message.state.stage, reason: message.reason } }, { deliverAs: "steer", triggerTurn: true })
+      pi.sendMessage({ customType: "prewalk-routing", content, display: false, details: { runId: message.state.runId, stage: message.state.stage, reason: message.reason } }, { deliverAs: "steer", triggerTurn: true })
     },
     notify: (message: string) => { if (instance === runtimeGeneration) latestCtx?.ui.notify(message, "info") },
   } })
@@ -331,13 +354,15 @@ export default function (pi: ExtensionAPI) {
     if (state.role === "frontier") {
       const evidence = runtime.reviewContext({ diff: latestCtx ? reviewEvidence(latestCtx) : "Diff unavailable" })
       if (!evidence.ok) return undefined
-      return `PREWALK FRONTIER REVIEW\nReview phase(s): ${(state.reviewPhaseIds ?? []).join(", ") || "final/task"}. Review the actual diff and validation evidence. When a plan revision is requested, propose the complete revised plan for human approval; after approval, confirm it with verdict continue independently of phase completion. Otherwise submit a pass, repair, continue, or needs-human verdict. Human approval cannot be issued by a model. ${conversationGuidance(state)}\n${evidence.text}`
+      if (state.lastEscalationReason === "periodic" && !state.revisionRequest) {
+        return `Progress check only. Inspect changes against the goal. Return continue immediately if on track, repair with a concrete reason for a defect or deviation, or needs-human for a decision. Do not pass a phase or request cosmetic changes. ${conversationGuidance(state)}\n${evidence.text}`
+      }
+      return `PREWALK FRONTIER REVIEW\nReview phase(s): ${(state.reviewPhaseIds ?? []).join(", ") || "final/task"}. Check the diff and evidence for material defects or gaps only. Do not duplicate this review with Critic. When a plan revision is requested, propose the complete revised plan for human approval; after approval, confirm it with verdict continue independently of phase completion. Otherwise submit a pass, repair, continue, or needs-human verdict. Human approval cannot be issued by a model. ${conversationGuidance(state)}\n${evidence.text}`
     }
-    return `PREWALK CHEAP CONTINUATION\nContinue phase ${state.currentPhaseId ?? "current"} inside the approved hard contract. Repair pending work if applicable; do not broaden scope without a proposal.`
+    return `PREWALK CHEAP CONTINUATION\nContinue phase ${state.currentPhaseId ?? "current"} inside the approved hard contract. Keep the approved scope. ${state.repairReason ? `Repair: ${state.repairReason}` : ""}`
   }
   function reportSwitch(ctx: ExtensionContext, result: any) {
     if (result?.action === "stopped") notify(ctx, `Prewalk stopped: ${result.reason}`, "error")
-    if (result?.action === "switched" && snapshotState()?.stage !== "stopped") notify(ctx, `Prewalk switched to ${result.model}`)
   }
 
   const checkpointSchema = Type.Object({
@@ -397,6 +422,12 @@ export default function (pi: ExtensionAPI) {
     const currentRuntime = runtime
     const state = snapshotState()
     if (state?.stage !== "paused") return false
+    try {
+      verifyLocalRoute(ctx, state)
+    } catch (error) {
+      notify(ctx, `Prewalk: ${error instanceof Error ? error.message : String(error)}`, "warning")
+      return false
+    }
     const nextStage = state.resumeStage === "awaiting_human_approval" ? state.proposalResumeStage : state.resumeStage
     const expected = ["awaiting_approval", "awaiting_revision", "awaiting_final_approval", "frontier_plan", "frontier_initial", "frontier_review", "frontier_review_pending"].includes(nextStage)
       ? state.frontierModel : ["cheap", "cheap_pending"].includes(nextStage) ? state.cheapModel : undefined
@@ -451,7 +482,20 @@ export default function (pi: ExtensionAPI) {
       if (armed.sessionId && armed.sessionId !== sessionId) { armed = undefined; return }
       const startingRuntime = runtime
       const route = armed
-      const started = await startingRuntime.start({ runId: randomUUID(), sessionId, workspace: ctx.cwd, goal: event.prompt, displayLanguage: sessionLanguage(ctx, event.prompt), frontierModel: route.frontierModel, cheapModel: route.cheapModel })
+      try {
+        verifyLocalRoute(ctx, route)
+        if (modelRef(ctx.model) !== route.frontierModel) throw new Error("The selected planning model changed.")
+      } catch (error) {
+        armed = undefined
+        ctx.abort()
+        updateStatus(ctx)
+        notify(ctx, `Prewalk: ${error instanceof Error ? error.message : String(error)} Run /prewalk again.`, "error")
+        return
+      }
+      const started = await startingRuntime.start({
+        ...route, runId: randomUUID(), sessionId, workspace: ctx.cwd, goal: event.prompt,
+        displayLanguage: sessionLanguage(ctx, event.prompt),
+      })
       if (armed !== route || runtime !== startingRuntime || (started.ok && isTerminal(snapshotState()))) return
       if (!started.ok) { notify(ctx, `Prewalk could not start: ${started.reason}`, "error"); return }
       const planPath = join(ctx.cwd, PREWALK_PLAN_PATH)
@@ -474,13 +518,13 @@ export default function (pi: ExtensionAPI) {
     }
     if (state && !["stopped", "complete", "paused"].includes(state.stage)) {
       const stageGuidance = state.stage === "frontier_plan"
-        ? `Discover repository-specific checks from instructions, CI, build files, and tests. Write the human plan and all human-readable plan fields in ${planLanguage(state) === "ja" ? "Japanese" : "English"}, following the user's explicit language preference; keep paths, IDs, and commands unchanged. Then submit a structured plan with prewalk_checkpoint action submit_plan. Shape: {hardContract:{outcome:string,constraints:string[],allowedPaths:string[],protectedPaths:string[]},softPlan:{expectedFiles:string[]},phases:[{id:string,todos:[{id:string,text:string,status:'pending'}],checks:[{id:string,command:string,args:string[],cwd:string,required:true}]}]}. A phase without executable checks needs evidenceRequired:string[] of repository-relative artifact files (record their existence via prewalk_checkpoint progress evidence). Do not edit source before the user approves the proposal.`
+        ? `Keep the human summary brief: goal, scope and checks. Discover repository-specific checks from instructions, CI, build files, and tests. Write the human plan and all human-readable plan fields in ${planLanguage(state) === "ja" ? "Japanese" : "English"}, following the user's explicit language preference; keep paths, IDs, and commands unchanged. Then submit a structured plan with prewalk_checkpoint action submit_plan. Shape: {hardContract:{outcome:string,constraints:string[],allowedPaths:string[],protectedPaths:string[]},softPlan:{expectedFiles:string[]},phases:[{id:string,todos:[{id:string,text:string,status:'pending'}],checks:[{id:string,command:string,args:string[],cwd:string,required:true}]}]}. A phase without executable checks needs evidenceRequired:string[] of repository-relative artifact files (record their existence via prewalk_checkpoint progress evidence). Do not edit source before the user approves the proposal.`
         : state.stage === "awaiting_approval"
           ? "The initial plan is awaiting human approval. If the user asks to revise it, submit a revised initial plan with prewalk_checkpoint action submit_plan; this supersedes the previous proposal and requires approval of the new exact proposal. Do not edit source."
           : state.stage === "frontier_initial"
             ? "The plan is approved. Make one successful representative source edit inside its hard contract, then stop; Prewalk will hand off to Cheap."
           : state.stage === "frontier_review"
-            ? "Review the current diff, plan, pending work, and actual fresh validation evidence. For a requested plan revision, propose kind plan with a complete updated plan and wait for human approval; after approval confirm with verdict continue independently of phase completion. Otherwise submit pass, repair, continue, or needs-human; do not approve proposals yourself."
+            ? "Review the current diff, plan, pending work, and actual fresh validation evidence. For a requested plan revision, propose kind plan with a complete updated plan and wait for human approval; after approval confirm with verdict continue independently of phase completion. Follow the current review instructions. Never approve human proposals yourself."
             : state.role === "cheap"
               ? "Implement only inside the approved hard contract. For a mid-work plan change, use prewalk_checkpoint request_revision with a reason; do not change checks through progress or edit the plan view as authority. Update current-phase TODOs with prewalk_checkpoint progress and report readiness only when required checks/evidence are fresh."
               : "Preserve the approved task boundary and use prewalk_checkpoint for permitted state transitions."
@@ -573,7 +617,10 @@ export default function (pi: ExtensionAPI) {
       }
       return { messages: [...bounded.messages, reviewMessage] }
     }
-    return { messages: [...event.messages, { role: "custom", customType: "prewalk-current-stage", display: false, timestamp: Date.now(), content: `Prewalk role: ${state.role}; stage: ${state.stage}; phase: ${state.currentPhaseId ?? "none"}. ${state.role === "cheap" ? "Stay inside the approved hard boundary; report phase TODOs and observed checks, then wait for Frontier review." : "Inspect plan, changed paths and evidence; record your review verdict or an exact proposal."} ${conversationGuidance(state)}` }] }
+    const lastPhase = state.phases.at(-1)?.id === state.currentPhaseId
+    const review = state.config.milestoneReview || (lastPhase && state.config.finalReview)
+    const next = review ? "wait for Frontier review" : lastPhase ? "wait for human completion approval" : "continue to the next phase when ready"
+    return { messages: [...event.messages, { role: "custom", customType: "prewalk-current-stage", display: false, timestamp: Date.now(), content: `Prewalk role: ${state.role}; stage: ${state.stage}; phase: ${state.currentPhaseId ?? "none"}. ${state.role === "cheap" ? `Stay inside the approved hard boundary. Report phase TODOs and observed checks, then ${next}.` : "Inspect plan, changed paths and evidence; record your review verdict or an exact proposal."} ${conversationGuidance(state)}` }] }
   })
 
   pi.on("input", async (event, ctx) => {
@@ -696,7 +743,7 @@ export default function (pi: ExtensionAPI) {
         const state = snapshotState()
         if (!state) { ctx.ui.notify(armed ? `Armed for next user prompt: ${armed.frontierModel} -> ${armed.cheapModel}` : "Prewalk idle", "info"); return }
         const proposal = pendingProposal(state)
-        ctx.ui.notify(`${display({ ...runtime.status(), frontierModel: state.frontierModel, cheapModel: state.cheapModel })}\n\n${proposal ? approvalText(state, proposal) : `${label(state, "Plan", "計画")}:\n${state.plan ? planSummary(state, { ...state.plan, hardContract: state.hardContract, softPlan: state.softPlan, phases: state.phases }).join("\n") : state.goal}`}`, "info")
+        ctx.ui.notify(`${display({ ...runtime.status(), thinkingLevel: ctx.thinkingLevel, reason: state.lastEscalationReason, validation: state.validation_results, frontierModel: state.frontierModel, cheapModel: state.cheapModel })}\n\n${proposal ? approvalText(state, proposal) : `${label(state, "Plan", "計画")}:\n${state.plan ? planSummary(state, { ...state.plan, hardContract: state.hardContract, softPlan: state.softPlan, phases: state.phases }).join("\n") : state.goal}`}`, "info")
         if (proposal) presentPending(ctx)
         return
       }
@@ -706,18 +753,8 @@ export default function (pi: ExtensionAPI) {
       }
       try {
         const generation = ++routingGeneration
-        let models: { firstModel: string; secondModel: string }
-        let routing: Record<string, unknown>
-        const explicitCount = args.trim() ? args.trim().split(/\s+/).length : 0
-        if (explicitCount === 2) {
-          models = parsePrewalkArgs(args)
-          // Fully explicit model IDs intentionally bypass malformed local config.
-          routing = getConfigSettings({})
-        } else {
-          const local = readLocalConfig()
-          models = parsePrewalkArgs(args, local?.models)
-          routing = local?.routing ?? getConfigSettings({})
-        }
+        armed = undefined
+        const { models, routing, policyRequired } = readLocalConfig(args, parts.length)
         const frontier = resolveModel(ctx, models.firstModel)
         const cheap = resolveModel(ctx, models.secondModel)
         if (!frontier || !cheap) throw new Error(`Model unavailable: ${!frontier ? models.firstModel : models.secondModel}`)
@@ -728,7 +765,7 @@ export default function (pi: ExtensionAPI) {
         const selectedFrontier = selected === models.firstModel || await switchModel(models.firstModel, ctx)
         if (generation !== routingGeneration) return
         if (!selectedFrontier) throw new Error(`Could not select Frontier model ${models.firstModel}`)
-        armed = { frontierModel: models.firstModel, cheapModel: models.secondModel, routing: { ...routing } }
+        armed = { frontierModel: models.firstModel, cheapModel: models.secondModel, explicitModelCount: parts.length, policyRequired }
         updateStatus(ctx)
         ctx.ui.notify(`Prewalk armed for the next user prompt: ${models.firstModel} -> ${models.secondModel}. Submit the task prompt next.`, "info")
       } catch (error) {

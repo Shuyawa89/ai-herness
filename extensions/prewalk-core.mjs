@@ -10,7 +10,7 @@ export const ROUTING_DEFAULTS = Object.freeze({
   maxEscalations: 8,
   maxRetries: 6,
   maxSteps: 100,
-  milestoneReview: true,
+  milestoneReview: false,
   finalReview: true,
   contextBudgetChars: 24000,
   outputLimitChars: 4000,
@@ -20,7 +20,9 @@ export const ROUTING_DEFAULTS = Object.freeze({
 
 export function resolveRoutingConfig(config = {}) {
   if (typeof config !== "object" || config === null || Array.isArray(config)) throw new Error("Routing config must be an object")
-  const resolved = { ...ROUTING_DEFAULTS, ...config }
+  // Saved runs and explicit legacy review settings keep their original cadence.
+  const legacy = Object.hasOwn(config, "milestoneReview") || Object.hasOwn(config, "finalReview")
+  const resolved = { ...ROUTING_DEFAULTS, milestoneReview: legacy, periodicReview: !legacy, ...config }
   for (const key of Object.keys(ROUTING_DEFAULTS)) {
     const value = resolved[key]
     if (typeof ROUTING_DEFAULTS[key] === "boolean") {
@@ -56,6 +58,61 @@ function splitPath(path) {
     normalized.push(part)
   }
   return normalized
+}
+
+// Only a dedicated block activates the policy. Ordinary Markdown and the
+// unconfigured example leave existing installations on the legacy path.
+export function parseModelPolicy(markdown) {
+  const lines = markdown.split(/\r?\n/)
+  const fences = lines.filter((line) => /^\s*(?:`{3,}|~{3,})\s*harness-models/i.test(line))
+  if (fences.length === 0) return undefined
+  const invalid = () => { throw new Error("Invalid or duplicate harness-models block in AGENTS.local.md") }
+  if (fences.length !== 1 || fences[0].trim() !== "```harness-models") invalid()
+  const start = lines.indexOf(fences[0]) + 1
+  const end = lines.findIndex((line, index) => index >= start && line.trim() === "```")
+  if (end < 0) invalid()
+
+  const json = lines.slice(start, end).join("\n")
+  let policy
+  try { policy = JSON.parse(json) } catch { invalid() }
+  // JSON.parse silently keeps the last duplicate key. Count the keys in the
+  // strict schema and compare with all property tokens in the original JSON.
+  let keys = 0
+  function fields(value, allowed) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) invalid()
+    const names = Object.keys(value)
+    if (names.some((key) => !allowed.includes(key))) invalid()
+    keys += names.length
+  }
+  fields(policy, ["pi", "native"])
+  if (!policy.pi) invalid()
+  for (const [tool, roles] of Object.entries(policy)) {
+    fields(roles, ["decision", "execution"])
+    for (const role of [roles.decision, roles.execution]) {
+      fields(role, ["default", "explicit"])
+      if (!Array.isArray(role.explicit)) invalid()
+      const ids = role.default === null ? role.explicit : [role.default, ...role.explicit]
+      if (new Set(ids).size !== ids.length) invalid()
+      for (const id of ids) {
+        if (typeof id !== "string" || !id || /[\s\x00-\x1f]/.test(id)) invalid()
+        if (tool === "pi") {
+          try { validateModelRef(id) } catch { invalid() }
+        }
+      }
+    }
+  }
+  if (keys !== json.match(/"(?:[^"\\]|\\.)*"\s*:/g)?.length) invalid()
+  return policy.pi
+}
+
+export function checkModelRoles(policy, decision, execution, explicitCount = 0) {
+  if (!policy) return
+  for (const [role, id, explicit] of [["decision", decision, explicitCount === 2], ["execution", execution, explicitCount >= 1]]) {
+    const allowed = policy[role]
+    if (!id || (id !== allowed.default && !(explicit && allowed.explicit.includes(id)))) {
+      throw new Error(`No permitted ${role} model for this request. Check AGENTS.local.md.`)
+    }
+  }
 }
 
 export function parsePrewalkConfig(settings) {
@@ -145,7 +202,7 @@ export function isPathAllowed(path, allowedPaths = [], protectedPaths = []) {
   return allowedPaths.length === 0 || allowedPaths.some((item) => matchesPath(normalized, item))
 }
 
-export function createTaskState({ runId, sessionId, workspace, goal, frontierModel, cheapModel, config = ROUTING_DEFAULTS, baseline = {} }) {
+export function createTaskState({ runId, sessionId, workspace, goal, frontierModel, cheapModel, config = {}, baseline = {} }) {
   const limits = resolveRoutingConfig(config)
   return {
     version: 1,
@@ -180,6 +237,8 @@ export function createTaskState({ runId, sessionId, workspace, goal, frontierMod
     escalation_count: 0,
     retry_count: 0,
     step_count: 0,
+    workerTurns: 0,
+    reviewedRevision: fingerprintSnapshot(baseline),
     important_decisions: [],
     sourceRevision: fingerprintSnapshot(baseline),
     baseline: { ...baseline },
@@ -207,7 +266,8 @@ export function createTaskState({ runId, sessionId, workspace, goal, frontierMod
 }
 
 export function fingerprintSnapshot(snapshot = {}) {
-  const entries = Object.entries(snapshot).sort(([a], [b]) => a.localeCompare(b))
+  // Re-rendering the extension's own plan view must not stale a pending approval.
+  const entries = Object.entries(snapshot).filter(([path]) => path !== PREWALK_PLAN_PATH).sort(([a], [b]) => a.localeCompare(b))
   return JSON.stringify(entries)
 }
 
@@ -251,6 +311,7 @@ export function decideRoute(state, event, config = state.config ?? ROUTING_DEFAU
     ["deviation", "churn", "scope-expansion", "plan-revision"].includes(event.type) ||
     (event.type === "finish-requested" && limits.finalReview)
   if (needsNewVisit && state.escalation_count >= limits.maxEscalations) return { action: "stop", reason: "limit-reached" }
+  if (event.type === "periodic") return { action: "review", reason: "periodic", phaseId: event.phaseId }
   if (event.type === "phase-ready") {
     if (!limits.milestoneReview && !(event.final && limits.finalReview)) return { action: "continue", reason: "review-disabled" }
     return { action: "review", reason: "phase-ready", phaseId: event.phaseId, includeFinal: Boolean(event.final && limits.finalReview) }
@@ -285,7 +346,7 @@ export function reduceTaskState(state, event, config = state.config ?? ROUTING_D
   }
   const decision = decideRoute(next, routeEvent, config)
   if (decision.action === "review") {
-    next.escalation_count += 1
+    if (decision.reason !== "periodic") next.escalation_count += 1
     next.lastEscalationReason = decision.reason
     next.stage = "frontier_review_pending"
   } else if (decision.action === "stop") {

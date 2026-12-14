@@ -25,7 +25,4 @@ and restarts. Never infer the plan from folder recency.
 
 Use Critic for material design choices, high risk or an explicit review.
 One review covering the same evidence suffices. Only promote after Critic.
-For a substantial Worker task in Pi, the
-user may run `/prewalk`; the frontier model (first model in the machine-local
-Prewalk config) makes the plan and first source change, then hands the same
-session to the cheaper second model.
+Prewalk is opt-in and uses its own plan and approvals in the same Pi session.

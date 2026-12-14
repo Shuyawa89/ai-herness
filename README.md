@@ -99,50 +99,21 @@ Pi 向けの variant は `~/.agents/skills` にリンクされ、Pi がそこか
 
 ## Pi Prewalk
 
-Prewalk は Pi の versioned extension が、frontier モデル（Frontier）による調査・計画・代表的な最初のコード変更から cheap モデル（Cheap）へ、**同じ Pi session 内で**引き継ぐ仕組み。作業中は決定的な条件に基づいて Frontier のレビューへ戻り、合格なら次の phase、不足があれば同じ phase の修正へ Cheap を戻す。これは Pi の routing 機能であり、Claude Code や Codex で自動的なモデル切り替えを行うものではない。
+Pi で `/prewalk` を実行してから、普段の言葉で依頼する。初回は下記の `AGENTS.local.md` で判断担当と実行担当を指定する。両方とも認証済みで `pi --list-models` に表示される ID を使う。
 
-ルートはマシン固有の設定で、Git の外にある harness ディレクトリ直下の `prewalk.json` に置く（`.gitignore` 対象）。作成するタイミングは任意だが、Prewalk を使いたい最初のタスクの前が目安。ファイルが存在しない間は `/prewalk` に明示的な引数が必要で、`./bootstrap` はファイルが見つからないたびにリマインダーを出す:
+1. 判断担当が目的・変更範囲・確認方法を提示する。`OK` で承認し、修正したい点があればそのまま伝える。
+2. 判断担当が最初の変更を行い、同じ会話のまま実行担当が実装と検証を続ける。
+3. 判断担当が最後に差分と検証結果を確認する。結果を見て `OK` で完了、`NG` で修正に戻る。
 
-```json
-{
-  "frontier_model": "<provider/frontier-model>",
-  "cheap_model": "<provider/cheap-model>",
-  "failure_threshold": 2,
-  "tool_churn_threshold": 6,
-  "max_escalations": 8,
-  "max_retries": 6,
-  "max_steps": 100,
-  "milestone_review": true,
-  "final_review": true
-}
-```
+通常は実行担当の6ターンごとに未確認の変更があれば自動で点検する。途中の点検に返信は不要。検証の連続失敗、作業の停滞、範囲逸脱には早めに対応する。承認範囲を変える場合や判断が必要な場合は本人に確認する。
 
-旧名 `first_model` / `second_model` も引き続き使える。旧名と `frontier_model` / `cheap_model` はそれぞれ互換 alias で、同じ設定で競合する値を指定するとエラーになる。既存の `/prewalk <second>` と `/prewalk <first> <second>` による一回限りの上書きも維持する。
+`/prewalk status` で進捗・モデル・検証結果を表示し、`/prewalk off` で自動切り替えを止める。再開時は記録したモデルの許可と利用可否を照合する。自動切り替えは Pi 専用。
 
-対象プロジェクトのディレクトリから、普通に Pi を起動する:
+### 既存設定との互換性
 
-```bash
-pi
-```
-
-タスクを入力する前に `/prewalk` を実行する。ルートはローカル設定から解決され、`/prewalk <second>` または `/prewalk <first> <second>` で 1 回だけ上書き、`/prewalk off` で解除できる。Prewalk は明示呼び出し限定の Skill で、ユーザーが `/prewalk` を実行するか Prewalk の使用を明示したときだけ開始する。作業の規模や不慣れさを理由にエージェントが自動で開始することはない。
-
-
-選択するモデルは認証済みで `pi --list-models` に表示されている必要がある。プロバイダ定義と認証情報は `~/.pi/agent/models.json` と Pi の credential storage に置き、このリポジトリには絶対に置かない。Prewalk は対象プロジェクトの `.temp-local/` 配下に人間向けの計画ビューと scratch ファイルを書く。このディレクトリは Git のグローバル ignore 対象。
-
-### Prewalk の流れと境界
-
-- 最初に Frontier がリポジトリの指示、README、CI/build 設定、テストを調べ、作業範囲、意味のある phase、各 phase の受け入れ条件と適切な検証コマンドを提案する。利用者がファイルやテストコマンドをあらかじめ列挙する必要はない。初回計画と hard boundary は人間が承認してから、実コード変更を始める。承認待ち中は、利用者が通常の修正指示を出せる。Frontier は同じ run で改訂案を再提出し、旧提案は `superseded` になり、最後に表示された提案だけが承認対象になる。
-- **Hard boundary** は承認済みの成果・制約・保護対象・許可範囲。**Soft estimates** は予想ファイル数や手順などの見積もりで、Frontier は hard boundary 内なら作業中に更新できる。hard boundary の拡張は提案と人間による明示承認が必要。
-- Git の作業ツリーの観測に失敗した場合は安全側に停止する。実行可能な検証がない phase は、計画にリポジトリ内の具体的な成果物パスを指定し、`prewalk_checkpoint` の `progress.evidence` で存在を観測する。成果物の存在は正しさを保証しない。Cheap は通常の作業を行い、TODO の進捗と通常のツール実行を記録する。`milestone_review: true`（既定）では phase の TODO が完了と報告され、依存条件と必要な検証の**新しい実結果**が揃うと、tool batch の区切りで Frontier の phase review が自動実行される。readiness はレビュー開始条件であり、意味的な正しさの保証ではない。Frontier の pass で次へ進み、repair なら同じ phase に戻る。最終 phase と最終レビューが同時に準備できた場合は一度のレビューにまとめる。
-- routing の6種類の trigger は、(1) 検出可能な計画逸脱、(2) 同じ識別済み検証の連続失敗、(3) 承認境界内での soft scope 拡大、(4) 進展のない tool churn、(5) TODO と新しい検証結果に基づく phase readiness、(6) 最終レビューの readiness。失敗回数や churn は有限の閾値で制限される。既定値は `failure_threshold: 2`、`tool_churn_threshold: 6`、`max_escalations: 8`、`max_retries: 6`、`max_steps: 100`、`milestone_review: true`、`final_review: true`。上限に達したら明示的に停止し、必要なレビューを黙って飛ばさない。
-- 計画上の検証コマンドと正確に一致する組み込み `bash` の成功は新しい検証結果として記録できる。失敗した `bash` には信頼できる数値の終了コードがないため、構造化された失敗結果と診断出力が必要な場合は `prewalk_validate` を使う。普通の `bash` と通常ツールは利用でき、コマンド allowlist による全面禁止は行わない。既知の逸脱は実行前の preflight で止め、shell の影響は実行後の batch で観測して必要ならレビューに回す。あらゆる副作用を事前防止する仕組みではなく、自動 rollback や OS sandbox でもない。既存の破壊的操作の承認ルールは引き続き適用される。
-- Cheap が hard-boundary の拡張を必要とする場合は Frontier へ戻し、表示された提案ごとに人間が承認する。Pi の対話画面では `OK` で現在表示中の提案を承認し、`NG` でその提案だけを不承認にして相談を続ける。たとえば `NG` だけなら変更したい点を確認し、`NG、範囲を小さくして` ならその指示で改訂する。変更内容を直接伝えて改訂を頼むこともできる。作業範囲の変更に `NG` と返すと、以前に承認した範囲が維持される。改訂案は新たに表示され、改めて承認が必要。最終完了への `NG` も作業を完了にせず、修正・再レビューへ戻る。`/prewalk status` で状態を確認し、`/prewalk off` で routing を終了できる。レビュー pass の後も完了は人間の承認 gate のまま。承認は単独の `OK` などの直接入力だけで行い、条件付きの返答やモデルからの入力では承認しない。判断を求める質問には、`OK / NG` ではなく回答内容を伝える。
-- 同じ Pi session を開き直した場合、対応する未終了 run は自動で復元され、承認待ちの提案があれば再表示される。復元しただけでは作業を開始しない。必要なモデルを選べない場合は保留して会話の言語で警告し、次の利用者入力または session 復元時に一度だけ再試行する。保留中でも `/prewalk off` でいつでも routing を終了できる。停止・完了した run は復帰せず、その後のツール利用を妨げたり、使用量・進捗を記録したり、計画ビューを更新したりしない。
-- 人が読む計画・改訂案は session の会話言語に従い、利用者が明示した言語の希望を優先する。`OK` のような短い返事やコマンドだけで英語とは判断しない。表示言語の選択や生成指示は自動テストで確認できるが、実モデルが常にその言語で生成する保証ではないため、実際の計画文も確認する。Pi のステータスラインは英語で `Plan → First edit → Build → Review → Done` を示し、現在の工程だけを強調し、それ以外を暗く表示する。承認待ちは `Awaiting approval` と表示し、承認後は次の作業を強調する。`F:`/`C:` はプロバイダ名を省いた Frontier/Cheap モデル名、`T:` は現在の Thinking level を示す。完全なモデルIDは `/prewalk status` で確認する。
-- session の非コンテキスト custom entries が構造化 TaskState と監査記録の正本。routing 中の `.temp-local/workflow-plan.md` はそこから生成する人間向けビューで、編集しても独立した権限・状態の正本にはならない。なお、Prewalk の routing を使わない通常の計画では、下記のセッション専用フォルダを使う。Frontier への escalation では同じ session の履歴を保持しつつ、関連情報を上限付きで再構成する。provider をまたいでもモデル内部の状態まで保持される保証はない。
-
-Claude Code と Codex では同じ計画・承認の考え方を手動で適用できるが、自動 routing はなく、別 session のモデルが同じ会話 trajectory を持つとは限らない。
+- `/prewalk <実行担当>` または `/prewalk <判断担当> <実行担当>` で今回だけ指定できる。`harness-models` が有効なら役割ごとの許可が必要。
+- ブロックがない場合はハーネス直下の `prewalk.json` の `frontier_model`、`cheap_model`（旧名 `first_model`、`second_model`）も使える。この場合、引数を2個指定すると JSON の読み込みを省略する。
+- `prewalk.json` の `milestone_review` または `final_review` を明示した場合や既存の実行を再開した場合は従来の設定を維持する。新しい標準動作を使うには両キーを省く。詳細は [Prewalk の仕様](skills/prewalk/SKILL.md) を参照。
 
 `skills/harness-workflow/` は、記事から再利用できる役割分担（Explore、Planner、Worker、Critic、Promoter）をまとめたもの。配布する Skill は `bootstrap` 冒頭の allowlist のみ。追加したい skill はそこに名前を加える。通常は正本をそのまま配布し、明示呼び出し限定の Skill には上記の tool-specific source を使う。ハーネスは環境固有の skill もモデル選択も Git に含まない。
 
@@ -153,8 +124,9 @@ Claude Code と Codex では同じ計画・承認の考え方を手動で適用�
 
 テストがなければ、安全な環境で対象の API や画面を直接確認し、未検証の挙動を明記する。独立レビューは高リスク、重要な設計判断、明示依頼のときに行う。再確認は修正箇所とその影響に絞る。
 
-単発の確認には標準のサブエージェント、追加依頼が続く実装には hc が向く。委譲後の修正は同じ担当に送り、親は未着や古い完了報告を確認する。
+単発の確認には標準のサブエージェント、追加依頼が続く実装には hc が向く。委譲後の修正は同じ担当に送り、親は未着や古い完了報告を確認する。明示的に併用する場合は委譲先の Pi だけで Prewalk を動かし、そこで本人が承認する。
 
+効果を比べるときは同じ環境・開始状態・成功条件で単独、hc、Prewalk を試し、同じ追加依頼を1回入れる。解決件数、親子の合計費用または契約枠消費、所要時間、手戻り、停止理由、親による実装の引き取りを比較する。1件あたりの費用は失敗分を含む総費用を解決件数で割る。測れない値は不明とする。
 
 ## セッション専用の作業フォルダ
 
@@ -185,11 +157,11 @@ Pi ではモデルが `prewalk_workspace` ツールに短い作業名を渡し�
 
 `./bootstrap` はハーネス直下に `AGENTS.local.md` がなければ [初期設定](AGENTS.local.md.example) を作成し、Claude Code、Codex、Pi の指示ファイルの隣にリンクする。既存ファイルは保持する。`--dry-run` と `--check` は書き込まない。このファイルは Git 管理外で、秘密情報は含めない。
 
-1. 各端末で `native`（標準サブエージェント）と `pi`（hc 経由の Pi）の `decision`（要件・設計・重要なレビュー）と `execution`（調査・実装・検証）を設定する。
+1. 各端末で `native`（標準サブエージェント）と `pi`（hc 経由の Pi と Prewalk）の `decision`（要件・設計・重要なレビュー）と `execution`（調査・実装・検証）を設定する。
 2. `default` の `null` を自動選択できるモデル ID に置き換える。`null` のままなら自動選択しない。`explicit` には本人が明示したときだけ許可する ID を入れる。例として Pi の判断担当なら `{"default":"example/planner","explicit":["example/alternate"]}`。Pi は完全な `provider/model`、標準機能は各ツールの ID を使う。
-3. コードブロックの先頭を `json` から `harness-models` に変えて有効化する。既存ファイルには雛形のブロックを一つだけ追加する。
+3. コードブロックの先頭を `json` から `harness-models` に変えて有効化する。既存ファイルには雛形のブロックを一つだけ追加する。構文エラーや重複、権限外の指定では Prewalk は開始・再開しない。
 
-hc と標準機能は指示に基づいて選択する。指定や確認のできないモデルに判断を任せない。ローカル設定は安全・承認・Git のルールを上書きできない。
+hc と標準機能は指示に基づいて選択し、Prewalk は拡張機能で照合する。指定や確認のできないモデルに判断を任せない。ローカル設定は安全・承認・Git のルールを上書きできない。
 
 ## 既存のマシン固有設定
 

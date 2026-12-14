@@ -1,11 +1,14 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
+// Never read or change the developer's machine-local routing policy.
+const root = mkdtempSync(join(tmpdir(), "prewalk-harness-"))
+cpSync(resolve(dirname(fileURLToPath(import.meta.url)), "../extensions"), join(root, "extensions"), { recursive: true })
+test.after(() => rmSync(root, { recursive: true, force: true }))
 const tempCwds = new Set()
 test.afterEach(() => {
   for (const cwd of tempCwds) rmSync(cwd, { recursive: true, force: true })
@@ -55,13 +58,13 @@ function setup() {
     },
     model: models[0],
     modelRegistry: { find: (provider, id) => models.find((model) => model.provider === provider && model.id === id) },
-    sessionManager: { getSessionId: () => "session-test", getBranch: () => appended.map((entry) => ({ type: "custom", ...entry })) },
+    sessionManager: { getSessionId: () => "session-test", getEntries: () => appended, getBranch: () => appended.map((entry) => ({ type: "custom", ...entry })) },
   }
   return { pi, ctx, handlers, tools, commands, appended, messages, notices, statuses, aborts: () => aborts }
 }
 
-async function enterPlanProposal(mock, goal = "Review the task") {
-  await mock.commands.get("prewalk").handler("mock/frontier mock/cheap", mock.ctx)
+async function enterPlanProposal(mock, goal = "Review the task", args = "mock/frontier mock/cheap") {
+  await mock.commands.get("prewalk").handler(args, mock.ctx)
   await mock.handlers.get("before_agent_start")({ prompt: goal, systemPrompt: "base", systemPromptOptions: { appendSystemPrompt: "" } }, mock.ctx)
   const planPath = join(mock.ctx.cwd, ".temp-local", "workflow-plan.md")
   mock.handlers.get("tool_call")({ toolCallId: "write-plan", toolName: "write", input: { path: planPath } }, mock.ctx)
@@ -96,7 +99,7 @@ test("Pi adapter registers tools/events; arming waits for a real task prompt", a
   const mock = setup()
   extension(mock.pi)
 
-  assert.deepEqual([...mock.tools.keys()].sort(), ["prewalk_checkpoint", "prewalk_validate"])
+  assert.deepEqual([...mock.tools.keys()].sort(), ["prewalk_checkpoint", "prewalk_validate", "prewalk_workspace"])
   assert.ok(mock.commands.has("prewalk"))
   for (const name of ["tool_call", "tool_result", "turn_start", "turn_end", "agent_before_settle", "session_start", "session_tree", "model_select", "thinking_level_select", "context", "before_agent_start"]) assert.ok(mock.handlers.has(name), `missing ${name}`)
 
@@ -474,19 +477,20 @@ test("English task retains English plan headings", async () => {
   assert.match(readFileSync(join(mock.ctx.cwd, ".temp-local/workflow-plan.md"), "utf8"), /## Phases/)
 })
 
-test("Pi status uses compact model names, current thinking, and a single stage indicator", async () => {
+test("Pi shows only current progress and keeps model details in status", async () => {
   const { default: extension } = await jiti.import(pathToFileURL(resolve(root, "extensions/pi-prewalk.ts")).href)
   const mock = setup()
   mock.ctx.mode = "tui"; mock.ctx.hasUI = true
   extension(mock.pi)
   await mock.commands.get("prewalk").handler("mock/frontier mock/cheap", mock.ctx)
-  assert.match(mock.statuses.at(-1).text, /F:frontier.*C:cheap.*T:xhigh/)
+  assert.match(mock.statuses.at(-1).text, /Armed/)
   await mock.handlers.get("before_agent_start")({ prompt: "Implement", systemPromptOptions: { appendSystemPrompt: "" } }, mock.ctx)
-  assert.match(mock.statuses.at(-1).text, /^Prewalk: <accent><bold>Plan<\/bold><\/accent> →/)
-  assert.match(mock.statuses.at(-1).text, /<dim>Build<\/dim>/)
+  assert.match(mock.statuses.at(-1).text, /^Prewalk: <accent><bold>Plan<\/bold><\/accent>$/)
+  assert.doesNotMatch(mock.statuses.at(-1).text, /Build|F:|C:/)
   mock.ctx.thinkingLevel = "high"
   await mock.handlers.get("thinking_level_select")({ level: "high", previousLevel: "xhigh" }, mock.ctx)
-  assert.match(mock.statuses.at(-1).text, /T:high/)
+  await mock.commands.get("prewalk").handler("status", mock.ctx)
+  assert.match(mock.notices.at(-1).text, /"thinkingLevel": "high"/)
   const planPath = join(mock.ctx.cwd, ".temp-local/workflow-plan.md")
   mock.handlers.get("tool_call")({ toolCallId: "write-plan", toolName: "write", input: { path: planPath } }, mock.ctx)
   mock.handlers.get("tool_result")({ toolCallId: "write-plan", toolName: "write", isError: false }, mock.ctx)
@@ -554,7 +558,8 @@ test("review stage is restored without falsely highlighting build", async () => 
   extension(mock.pi)
   await enterFrontierReview(mock)
   assert.match(mock.statuses.at(-1).text, /<bold>Review<\/bold>/)
-  assert.match(mock.statuses.at(-1).text, /<dim>Build \(1\/1\)<\/dim>/)
+  assert.doesNotMatch(mock.statuses.at(-1).text, /Build/)
+  assert.equal(mock.messages.at(-1).message.display, false)
   await mock.handlers.get("session_start")({ reason: "reload" }, mock.ctx)
   assert.match(mock.statuses.at(-1).text, /<bold>Review<\/bold>/)
   assert.doesNotMatch(mock.statuses.at(-1).text, /<bold>Build<\/bold>/)
@@ -1146,4 +1151,102 @@ test("installed Pi loader loads the extension without a session or credentials",
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
+})
+
+test("local policy controls both explicit overrides and resumed roles while keeping routing settings", async () => {
+  const { default: extension } = await jiti.import(pathToFileURL(resolve(root, "extensions/pi-prewalk.ts")).href)
+  const local = join(root, "AGENTS.local.md")
+  const legacy = join(root, "prewalk.json")
+  const role = (id, explicit = []) => ({ default: id, explicit })
+  const policy = (decision, execution) => writeFileSync(local, "```harness-models\n" + JSON.stringify({ pi: { decision, execution } }) + "\n```")
+  try {
+    const mock = setup()
+    extension(mock.pi)
+    const arm = (args) => mock.commands.get("prewalk").handler(args, mock.ctx)
+    writeFileSync(legacy, JSON.stringify({ first_model: "old/one", second_model: "old/two", milestone_review: false, final_review: false }))
+    policy(role("mock/frontier"), role("mock/cheap"))
+    await arm("mock/cheap mock/frontier")
+    assert.match(mock.notices.at(-1).text, /decision/)
+    await arm("mock/frontier")
+    assert.match(mock.notices.at(-1).text, /execution/)
+    await enterPlanProposal(mock, "Test defaults", "")
+    assert.equal(latestState(mock).frontierModel, "mock/frontier")
+    assert.equal(latestState(mock).cheapModel, "mock/cheap")
+    assert.equal(latestState(mock).config.milestoneReview, false)
+    assert.equal(latestState(mock).config.finalReview, false)
+    rmSync(local)
+    await mock.handlers.get("session_start")({}, mock.ctx)
+    assert.equal(latestState(mock).stage, "paused")
+    policy(role("mock/cheap"), role("mock/cheap"))
+    await mock.handlers.get("session_start")({}, mock.ctx)
+    assert.equal(latestState(mock).stage, "paused")
+    assert.match(mock.notices.at(-1).text, /decision/)
+    policy(role("mock/frontier"), role("mock/cheap"))
+    await mock.handlers.get("session_start")({}, mock.ctx)
+    assert.equal(latestState(mock).stage, "awaiting_approval")
+    mock.ctx.mode = "tui"
+    mock.ctx.hasUI = true
+    await mock.handlers.get("session_start")({}, mock.ctx)
+    await mock.handlers.get("input")({ text: "OK", source: "interactive" }, mock.ctx)
+    mock.handlers.get("tool_call")({ toolCallId: "first", toolName: "edit", input: { path: join(mock.ctx.cwd, "src/a.mjs") } }, mock.ctx)
+    mock.handlers.get("tool_result")({ toolCallId: "first", toolName: "edit", isError: false }, mock.ctx)
+    await mock.handlers.get("turn_end")({ messageEntryId: "edited", toolResultEntryIds: [], message: { role: "assistant" } }, mock.ctx)
+    const context = await mock.handlers.get("context")({ messages: [] }, mock.ctx)
+    assert.match(context.messages.at(-1).content, /wait for human completion approval/)
+    assert.doesNotMatch(context.messages.at(-1).content, /wait for Frontier review/)
+    await arm("off")
+    policy(role(null, ["mock/frontier"]), role("mock/cheap"))
+    await arm("")
+    assert.match(mock.notices.at(-1).text, /decision/)
+    await arm("mock/frontier mock/cheap")
+    assert.match(mock.notices.at(-1).text, /armed/)
+    writeFileSync(local, "```harness-models\n{broken}\n```")
+    await arm("mock/frontier mock/cheap")
+    assert.match(mock.notices.at(-1).text, /harness-models/)
+  } finally {
+    rmSync(local, { force: true })
+    rmSync(legacy, { force: true })
+  }
+})
+
+test("a model change after arming cannot assign planning to the execution model", async () => {
+  const { default: extension } = await jiti.import(pathToFileURL(resolve(root, "extensions/pi-prewalk.ts")).href)
+  const mock = setup()
+  extension(mock.pi)
+  await mock.commands.get("prewalk").handler("mock/frontier mock/cheap", mock.ctx)
+  mock.ctx.model = { provider: "mock", id: "cheap" }
+  await mock.handlers.get("before_agent_start")({ prompt: "Plan this", systemPromptOptions: {} }, mock.ctx)
+  assert.equal(mock.aborts(), 1)
+  assert.equal(mock.appended.length, 0)
+})
+
+test("periodic supervision quietly returns actionable feedback to the same worker", async () => {
+  const { default: extension } = await jiti.import(pathToFileURL(resolve(root, "extensions/pi-prewalk.ts")).href)
+  const mock = setup()
+  mock.ctx.mode = "tui"
+  mock.ctx.hasUI = true
+  extension(mock.pi)
+  await enterPlanProposal(mock)
+  await mock.handlers.get("input")({ text: "OK", source: "interactive" }, mock.ctx)
+  const turn = async (id) => {
+    await mock.handlers.get("turn_start")({}, mock.ctx)
+    await mock.handlers.get("turn_end")({ messageEntryId: id, toolResultEntryIds: [id], message: { role: "assistant" } }, mock.ctx)
+  }
+  const path = join(mock.ctx.cwd, "src/a.mjs")
+  mkdirSync(dirname(path))
+  mock.handlers.get("tool_call")({ toolCallId: "first", toolName: "edit", input: { path } }, mock.ctx)
+  writeFileSync(path, "initial")
+  mock.handlers.get("tool_result")({ toolCallId: "first", toolName: "edit", isError: false }, mock.ctx)
+  await turn("first")
+  writeFileSync(path, "changed")
+  for (let i = 1; i <= 6; i++) await turn("work-" + i)
+  assert.equal(latestState(mock).stage, "frontier_review")
+  assert.match(mock.messages.at(-1).message.content, /Progress check only/)
+  assert.equal(mock.messages.at(-1).message.display, false)
+  const repair = await mock.tools.get("prewalk_checkpoint").execute("repair", { action: "verdict", verdict: "repair", reason: "Restore missing input validation" }, undefined, undefined, mock.ctx)
+  assert.ok(repair.details.ok)
+  await turn("repair")
+  assert.equal(latestState(mock).stage, "cheap")
+  assert.match(mock.messages.at(-1).message.content, /Restore missing input validation/)
+  assert.deepEqual(latestState(mock).completed, [])
 })

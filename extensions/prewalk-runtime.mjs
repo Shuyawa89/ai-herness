@@ -267,7 +267,8 @@ export function createPrewalkRuntime({ config = {}, deps = {} } = {}) {
     }
     const decision = decideRoute(task, { type: reason === "validation-threshold" ? "validation-failed" : reason, phaseId, final: includeFinal, recognized: true, streak: limits.failureThreshold }, limits)
     if (decision.action === "stop") return stop(decision.reason, { eventId })
-    task.escalation_count += 1
+    if (reason !== "periodic") task.escalation_count += 1
+    delete task.repairReason
     task.stage = "frontier_review_pending"
     task.role = "frontier"
     task.reviewPhaseId = phaseId
@@ -334,7 +335,7 @@ export function createPrewalkRuntime({ config = {}, deps = {} } = {}) {
       if (!task) return { active: false, stage: "idle" }
       return { active: !isTerminalStage(task.stage), stage: task.stage, role: task.role, runId: task.runId, currentPhaseId: task.currentPhaseId, counters: { failure: task.failure_count, escalation: task.escalation_count, retry: task.retry_count, step: task.step_count }, stopReason: task.stopReason, budgetShortfall: task.budgetShortfall }
     },
-    start({ runId, sessionId, workspace = deps.cwd ?? process.cwd(), goal, frontierModel, cheapModel, displayLanguage = "en", baseline } = {}) {
+    start({ runId, sessionId, workspace = deps.cwd ?? process.cwd(), goal, frontierModel, cheapModel, explicitModelCount = 0, policyRequired = false, displayLanguage = "en", baseline } = {}) {
       const intent = ++startIntent
       return serialize(async () => {
         if (typeof goal !== "string" || !goal.trim() || !runId || !sessionId || !frontierModel || !cheapModel) return { ok: false, reason: "missing-run-identity-or-goal" }
@@ -346,6 +347,8 @@ export function createPrewalkRuntime({ config = {}, deps = {} } = {}) {
         } catch { return { ok: false, reason: intent !== startIntent ? "start-cancelled" : "worktree-snapshot-failed" } }
         if (intent !== startIntent) return { ok: false, reason: "start-cancelled" }
         task = createTaskState({ runId, sessionId, workspace: root, goal: goal.trim(), frontierModel, cheapModel, config: limits, baseline: initial })
+        task.explicitModelCount = explicitModelCount
+        task.policyRequired = policyRequired
         task.displayLanguage = displayLanguage === "ja" ? "ja" : "en"
         completedTools = []
         task.snapshot = { ...initial }
@@ -538,6 +541,7 @@ export function createPrewalkRuntime({ config = {}, deps = {} } = {}) {
             return { ok, phaseId }
           }
           if (input.verdict === "pass") {
+            if (task.lastEscalationReason === "periodic") return { ok: false, reason: "periodic-review-requires-continue-or-repair" }
             if (task.revisionConfirmationPending) return { ok: false, reason: "confirm-plan-revision-before-phase-review" }
             if (!isPhaseReady(task, phase)) return { ok: false, reason: "phase-evidence-incomplete-or-stale" }
             if (task.reviewIncludesFinal && (phaseAt(phase.id) !== task.phases.length - 1 ||
@@ -570,6 +574,7 @@ export function createPrewalkRuntime({ config = {}, deps = {} } = {}) {
           if (input.verdict === "repair") {
             const ids = new Set(Array.isArray(input.pendingTodoIds) ? input.pendingTodoIds : phase.todos.filter((todo) => todo.status !== "ready" && todo.status !== "completed").map((todo) => todo.id))
             phase.todos = phase.todos.map((todo) => ids.has(todo.id) ? { ...todo, status: "pending" } : todo)
+            task.repairReason = String(input.reason ?? "Repair pending work").slice(0, 1000)
             task.pending = [...ids]
             task.stage = "cheap_pending"
             task.role = "cheap"
@@ -940,6 +945,7 @@ export function createPrewalkRuntime({ config = {}, deps = {} } = {}) {
         const stopped = await stopForLimits(eventId)
         if (stopped) return stopped
         task.step_count += 1
+        if (limits.periodicReview && task.stage === "cheap") task.workerTurns += 1
         lastTurnStarted = Date.now()
         task.producingModel = model ?? (task.role === "frontier" ? task.frontierModel : task.cheapModel)
         const ok = await persist("turn-start", { eventId, producingModel: task.producingModel })
@@ -953,8 +959,23 @@ export function createPrewalkRuntime({ config = {}, deps = {} } = {}) {
           return isTerminalStage(task.stage) ? { action: "none" } : { action: "stopped", reason: task.stopReason }
         }
         if (isTerminalStage(task.stage)) return { action: "none" }
+        // Tool-batch routing has priority, including the mandatory final review.
+        if (limits.periodicReview && task.stage === "cheap" && task.workerTurns >= 6) {
+          task.workerTurns = 0
+          if (task.sourceRevision !== task.reviewedRevision) {
+            const result = await routeToFrontier("periodic", { eventId })
+            if (result.action === "stopped") return result
+          } else {
+            await persist("unchanged-at-review", { eventId })
+          }
+        }
         if (task.stage !== "frontier_review_pending" && task.stage !== "cheap_pending") return { action: "none" }
-        const targetRef = task.stage === "frontier_review_pending" ? task.frontierModel : task.cheapModel
+        const reviewing = task.stage === "frontier_review_pending"
+        if (limits.periodicReview && (reviewing || task.lastEscalationReason === "initial-representative-edit-complete")) {
+          task.reviewedRevision = task.sourceRevision
+          task.workerTurns = 0
+        }
+        const targetRef = reviewing ? task.frontierModel : task.cheapModel
         const previousModel = task.role === "frontier" ? task.cheapModel : task.frontierModel
         const target = deps.findModel ? await deps.findModel(targetRef) : targetRef
         if (isTerminalStage(task.stage)) return { action: "none" }
@@ -963,8 +984,8 @@ export function createPrewalkRuntime({ config = {}, deps = {} } = {}) {
         try { switched = deps.setModel ? await deps.setModel(target, targetRef) : true } catch { switched = false }
         if (isTerminalStage(task.stage)) return { action: "none" }
         if (!switched) return stop("model-switch-failed", { eventId, previousModel })
-        task.stage = targetRef === task.frontierModel ? "frontier_review" : "cheap"
-        task.role = targetRef === task.frontierModel ? "frontier" : "cheap"
+        task.stage = reviewing ? "frontier_review" : "cheap"
+        task.role = reviewing ? "frontier" : "cheap"
         task.previousModel = previousModel
         task.currentModel = targetRef
         task.switchIntent = undefined
@@ -972,7 +993,6 @@ export function createPrewalkRuntime({ config = {}, deps = {} } = {}) {
         if (!persisted) return { action: "stopped", reason: task.stopReason }
         if (isTerminalStage(task.stage)) return { action: "none" }
         deps.sendMessage?.({ role: task.role, model: targetRef, reason: task.lastEscalationReason, phaseId: task.reviewPhaseId, phaseIds: task.reviewPhaseIds ?? [], state: safeClone(task) })
-        deps.notify?.(`Prewalk switched to ${targetRef}`)
         return { action: "switched", model: targetRef, stage: task.stage }
       })
     },

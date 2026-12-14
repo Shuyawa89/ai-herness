@@ -76,7 +76,6 @@ test_fresh_install_backup_and_idempotency() {
   expect_status 1 run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" --check
   [ ! -e "$copied_repo/AGENTS.local.md" ] || fail 'preview or check wrote local settings'
   run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" > "$case_root/install-output.txt"
-  grep -Fq 'Note: prewalk.json not found' "$case_root/install-output.txt" || fail 'missing prewalk config reminder'
   cmp "$copied_repo/AGENTS.local.md.example" "$copied_repo/AGENTS.local.md" || fail 'incorrect defaults'
   assert_link "$user_home/.codex/AGENTS.local.md" "$canonical_repo/AGENTS.local.md"
   run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" --check >/dev/null
@@ -129,7 +128,6 @@ test_fresh_install_backup_and_idempotency() {
 
   printf '{ "first_model": "provider-a/model-a", "second_model": "provider-b/model-b" }\n' > "$copied_repo/prewalk.json"
   run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" > "$case_root/second-output.txt"
-  grep -Fq 'prewalk.json not found' "$case_root/second-output.txt" && fail 'reminder shown although prewalk config exists'
   printf '%s\n' '# Local test settings' > "$copied_repo/AGENTS.local.md"
   run_bootstrap "$copied_repo/bootstrap" "$user_home" "$state_root" >/dev/null
   grep -Fxq '# Local test settings' "$copied_repo/AGENTS.local.md" || fail 'bootstrap overwrote local settings'

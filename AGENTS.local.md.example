@@ -9,6 +9,7 @@ Replace each applicable `null` with a quoted model ID. Use exact `provider/model
 IDs for Pi and tool-specific IDs for native subagents. List extra IDs in
 `explicit` only for selection by the user. Leave unavailable choices empty.
 Change the opening fence from `json` to `harness-models` to activate this policy.
+Until then, existing Prewalk settings and explicit arguments still work.
 
 ```json
 {

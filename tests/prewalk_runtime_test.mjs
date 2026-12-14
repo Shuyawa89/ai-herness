@@ -47,7 +47,7 @@ function plan(root, options = {}) {
 
 async function beginCheap(fx, extra = {}) {
   const { runtime, root } = fx
-  await runtime.start({ runId: "run-1", sessionId: "session-1", workspace: root, goal: "Implement bidirectional routing", frontierModel: "frontier/model", cheapModel: "cheap/model" })
+  await runtime.start({ runId: "run-1", sessionId: "session-1", workspace: root, goal: "Implement bidirectional routing", frontierModel: "frontier/model", cheapModel: extra.cheapModel ?? "cheap/model" })
   const file = join(root, ".temp-local", "workflow-plan.md")
   mkdirSync(join(root, ".temp-local"), { recursive: true })
   writeFileSync(file, "approved plan proposal")
@@ -67,6 +67,19 @@ async function beginCheap(fx, extra = {}) {
   assert.equal(runtime.state().stage, "cheap")
   return submitted.proposalId
 }
+
+test("one allowed model can execute and return to review without confusing the two roles", async () => {
+  const fx = fixture()
+  try {
+    await beginCheap(fx, { cheapModel: "frontier/model" })
+    assert.equal(fx.runtime.state().role, "cheap")
+    fx.runtime.observeToolCall({ id: "scope", name: "edit", input: { path: join(fx.root, "package.json") } })
+    await fx.runtime.completeToolBatch({ eventId: "scope" })
+    await fx.runtime.turnEnd({ eventId: "review" })
+    assert.equal(fx.runtime.state().stage, "frontier_review")
+    assert.equal(fx.runtime.state().role, "frontier")
+  } finally { fx.cleanup() }
+})
 
 async function requestHumanDecision(fx) {
   await beginCheap(fx)
@@ -1491,4 +1504,87 @@ test("proposal rejection requires unique pending identity and the current hard r
     await restored.resume()
     assert.equal((await restored.rejectProposal(pending.proposalId, { baseRevision: state.sourceRevision })).reason, "stale-proposal")
   } finally { staleHardRevision.cleanup() }
+})
+
+async function workerTurn(runtime, id) {
+  await runtime.turnStart({ eventId: "start-" + id })
+  await runtime.completeToolBatch({ eventId: "batch-" + id })
+  return runtime.turnEnd({ eventId: "end-" + id })
+}
+
+test("default supervision checks new changes every six worker turns and survives reload", async () => {
+  const fx = fixture({ config: { maxEscalations: 1 } })
+  try {
+    await beginCheap(fx)
+    fx.setFiles({ "src/a.mjs": "edited" })
+    for (let i = 1; i <= 5; i++) await workerTurn(fx.runtime, i)
+    assert.equal(fx.runtime.state().stage, "cheap")
+    await fx.runtime.restore({ sessionId: "session-1", workspace: fx.root })
+    await fx.runtime.resume()
+    await workerTurn(fx.runtime, 6)
+    assert.equal(fx.runtime.state().lastEscalationReason, "periodic")
+    assert.equal(fx.runtime.state().stage, "frontier_review")
+    assert.equal(fx.runtime.state().escalation_count, 0)
+    assert.equal((await fx.runtime.checkpoint({ action: "verdict", verdict: "pass" })).ok, false)
+    assert.deepEqual(fx.runtime.state().completed, [])
+    await fx.runtime.checkpoint({ action: "verdict", verdict: "continue" })
+    await fx.runtime.turnEnd({ eventId: "back" })
+    for (let i = 7; i <= 12; i++) await workerTurn(fx.runtime, i)
+    assert.equal(fx.runtime.state().stage, "cheap")
+    fx.setFiles({ "src/a.mjs": "changed again" })
+    for (let i = 13; i <= 18; i++) await workerTurn(fx.runtime, i)
+    assert.equal(fx.runtime.state().stage, "frontier_review")
+    assert.equal(fx.runtime.state().retry_count, 0)
+  } finally { fx.cleanup() }
+})
+
+test("default route advances short phases and reviews the final evidence once even on turn six", async () => {
+  const fx = fixture({ config: {} })
+  try {
+    await beginCheap(fx, { secondPhase: true })
+    fx.setFiles({ "src/a.mjs": "change" })
+    await workerTurn(fx.runtime, 1)
+    for (const i of [1, 2]) {
+      await fx.runtime.checkpoint({ action: "progress", phaseId: "phase-" + i, todos: [{ id: "todo-" + i, status: "ready" }] })
+      await fx.runtime.validate("test-" + i)
+      await workerTurn(fx.runtime, i === 1 ? 2 : 6)
+      if (i === 1) {
+        assert.equal(fx.runtime.state().currentPhaseId, "phase-2")
+        for (let t = 3; t <= 5; t++) await workerTurn(fx.runtime, t)
+      }
+    }
+    assert.deepEqual(fx.switches, ["cheap/model", "frontier/model"])
+    assert.equal(fx.runtime.state().reviewIncludesFinal, true)
+    await fx.runtime.checkpoint({ action: "verdict", verdict: "pass" })
+    assert.equal(fx.runtime.state().stage, "awaiting_final_approval")
+  } finally { fx.cleanup() }
+})
+
+test("unchanged work and explicit legacy settings do not trigger periodic review", async () => {
+  for (const config of [{}, { milestoneReview: true }, { milestoneReview: false, finalReview: false }]) {
+    const fx = fixture({ config })
+    try {
+      await beginCheap(fx)
+      if ("milestoneReview" in config) fx.setFiles({ "src/a.mjs": "changed" })
+      for (let t = 1; t <= 6; t++) await workerTurn(fx.runtime, t)
+      assert.equal(fx.runtime.state().stage, "cheap")
+    } finally { fx.cleanup() }
+  }
+})
+
+test("a failure on turn six takes precedence over a routine check", async () => {
+  const fx = fixture({ config: {} })
+  try {
+    await beginCheap(fx, { checkCommand: process.execPath, checkArgs: ["-e", "process.exit(1)"] })
+    fx.setFiles({ "src/a.mjs": "change" })
+    for (let i = 1; i <= 5; i++) await workerTurn(fx.runtime, i)
+    await fx.runtime.validate("test-1")
+    await fx.runtime.turnStart({ eventId: "sixth" })
+    await fx.runtime.validate("test-1")
+    await fx.runtime.completeToolBatch({ eventId: "failed-batch" })
+    await fx.runtime.turnEnd({ eventId: "failed-turn" })
+    assert.equal(fx.runtime.state().lastEscalationReason, "validation-threshold")
+    assert.equal(fx.runtime.state().escalation_count, 1)
+    assert.deepEqual(fx.switches, ["cheap/model", "frontier/model"])
+  } finally { fx.cleanup() }
 })

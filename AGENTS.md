@@ -45,7 +45,7 @@ If `AGENTS.local.md` exists in the harness root (the directory containing the ca
 
 ## Delegation
 
-- `AGENTS.local.md` in the canonical harness root defines this machine's model choices. Use `native` for built-in subagents and `pi` for Pi workers. A role's `default` is automatic, `explicit` requires the user's choice for this task. Never substitute a different provider, billing route or unverified model.
+- `AGENTS.local.md` in the canonical harness root defines this machine's model choices. Use `native` for built-in subagents and `pi` for Pi workers and Prewalk. A role's `default` is automatic, `explicit` requires the user's choice for this task. Never substitute a different provider, billing route or unverified model.
 - Reserve requirements, design, scope changes and substantive review verdicts for a permitted `decision` model. An `execution` model can investigate, implement a settled request, run checks and return evidence. These limits apply to parents, children and further delegations. If no permitted decision maker is available, hold the decision and report it.
 - Prefer a verified native subagent for a bounded check and `hc` for ongoing delegated work. Keep one writer per change. Route follow-up edits to the same worker until an explicit handoff. Questions and status requests do not transfer ownership.
 
@@ -90,7 +90,8 @@ current role per response (e.g. "Worker で開始します") and announce change
 - **Critic** uses `critic` for independent review when requested, when risk is high or when significant design decisions are involved.
 - **Promoter** uses `promoter` only after a Critic pass.
 
-Start Prewalk only on explicit request. Never resume an unfinished plan on a new
+Start Prewalk only on explicit request. Its structured approval flow replaces
+the ordinary plan for that run. Never resume an unfinished plan on a new
 request unless the user names its file. Human approval is required before
 declaring completion in either workflow.
 

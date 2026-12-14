@@ -25,6 +25,9 @@ Send changes to the same verified worker. Confirm receipt and include the latest
 request in the result before closing. If the worker exited or delivery is
 uncertain, inspect its state and diff before retrying. If recovery fails,
 agree on a handoff and confirm the old writer has stopped before editing.
+Only combine hc with Prewalk on explicit request. The worker's Pi session owns
+the plan and accepts direct human approvals there. Never relay an approval
+as if it came from the human.
 
 ## Check the launch target
 

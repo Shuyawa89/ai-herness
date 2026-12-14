@@ -99,49 +99,21 @@ The Pi variants are linked into `~/.agents/skills`, which Pi reads directly.
 
 ## Pi Prewalk
 
-Prewalk is a versioned Pi extension that hands off from frontier (Frontier) exploration, planning, and one representative initial code change to a cheaper model (Cheap) in the **same Pi session**. Deterministic routing can return to Frontier for reviews during implementation: a pass unlocks the next phase, while a repair returns Cheap to that phase. This automatic routing is Pi-specific; it does not automatically switch models in Claude Code or Codex.
+In Pi, run `/prewalk` before describing your task. Set the decision and execution models once in `AGENTS.local.md` as described below. Use authenticated IDs listed by `pi --list-models`.
 
-The route is machine-local and lives outside Git as `prewalk.json` in the harness directory root (gitignored). Create it whenever you adopt Prewalk; the recommended timing is before the first task you want to hand off. Until it exists, `/prewalk` needs explicit model arguments, and `./bootstrap` prints a reminder on each run while the file is missing:
+1. The decision model proposes the goal, scope and checks. Reply `OK` or describe the changes you want.
+2. After its first edit, the execution model continues implementation and verification in the same conversation.
+3. The decision model checks the final diff and evidence. Reply `OK` to finish or `NG` to revise.
 
-```json
-{
-  "frontier_model": "<provider/frontier-model>",
-  "cheap_model": "<provider/cheap-model>",
-  "failure_threshold": 2,
-  "tool_churn_threshold": 6,
-  "max_escalations": 8,
-  "max_retries": 6,
-  "max_steps": 100,
-  "milestone_review": true,
-  "final_review": true
-}
-```
+By default, every six execution turns the decision model checks any new changes automatically. Routine checks need no reply. Repeated failures, stalls or scope deviations trigger earlier intervention. Scope changes and unresolved decisions require human input.
 
-The legacy `first_model` / `second_model` names remain supported as aliases for `frontier_model` / `cheap_model`. Conflicting values for an alias pair are rejected. Existing one-invocation overrides, `/prewalk <second>` and `/prewalk <first> <second>`, remain supported.
+Use `/prewalk status` for progress, models and evidence. Use `/prewalk off` to stop routing. On resume, the saved models must still be allowed and available. Automatic routing is Pi-only.
 
-From the target project directory, start Pi normally:
+### Compatibility
 
-```bash
-pi
-```
-
-Then run `/prewalk` before submitting the task. It resolves the route from the local config; `/prewalk <second>` or `/prewalk <first> <second>` overrides it for one invocation, and `/prewalk off` disarms it. Prewalk is an explicit-invocation-only skill: it starts only when the user runs `/prewalk` or explicitly asks for Prewalk, never because an agent judges the work substantial or unfamiliar.
-
-The selected models must already be authenticated and appear in `pi --list-models`. Provider definitions and credentials belong in `~/.pi/agent/models.json` and Pi's credential storage, never in this repository. Prewalk writes a human-facing plan view and scratch artifacts under `.temp-local/` in the target project; this directory is globally ignored by Git.
-
-### Prewalk lifecycle and boundaries
-
-- Frontier first inspects repository instructions, README files, CI/build configuration, and tests to propose the scope, meaningful phases, acceptance criteria, and appropriate checks for each phase. Users do not need to enumerate files or test commands up front. A human approves the initial plan and hard boundary before source changes begin. While that approval is pending, a user can give ordinary revision feedback. Frontier resubmits the revised proposal in the same run, supersedes the old proposal, and leaves only the last displayed proposal approvable.
-- The **hard boundary** is the approved outcome, constraints, protected areas, and permitted scope. **Soft estimates** include expected files or steps; Frontier may refine them during work as long as the hard boundary is unchanged. Expanding the hard boundary requires a proposal and explicit human approval.
-- A failed Git worktree observation stops routing rather than pretending the tree is clean. For phases without runnable checks, the plan names concrete repository artifact paths; `prewalk_checkpoint` `progress.evidence` observes their existence. Existence alone is not proof of correctness. Cheap implements, reports TODO progress, and uses ordinary tools. With the default `milestone_review: true`, Frontier automatically reviews a phase at a tool-batch boundary when its TODOs are reported ready, dependencies are satisfied, and required validation has fresh, observed results. Readiness schedules a review; it does not establish semantic correctness. A Frontier pass advances to the next phase; a repair returns Cheap to the same phase. When the last-phase and final-review conditions are ready together, they are coalesced into one visit.
-- There are six routing trigger types: (1) a detectable plan deviation, (2) consecutive failures of the same identified validation check, (3) soft-scope expansion within the approved boundary, (4) no-progress tool churn, (5) phase readiness from TODOs and fresh validation results, and (6) final-review readiness. Failure and churn triggers have finite thresholds. Defaults: `failure_threshold: 2`, `tool_churn_threshold: 6`, `max_escalations: 8`, `max_retries: 6`, `max_steps: 100`, `milestone_review: true`, and `final_review: true`. Reaching a limit stops explicitly; required reviews are not silently skipped.
-- A successful built-in `bash` invocation exactly matching a planned check can provide fresh validation evidence. Failed built-in `bash` results lack a trustworthy numeric exit code; use `prewalk_validate` for structured failures and bounded diagnostic output. Ordinary `bash` and other normal tools remain available; there is no blanket command allowlist. Known violations are blocked by targeted preflight checks, and shell effects are observed after the tool batch and may trigger review. This cannot prevent every side effect in advance; Prewalk is neither automatic rollback nor an OS sandbox. Existing approval requirements for destructive operations still apply.
-- When Cheap needs a hard-boundary expansion, Frontier proposes it and a human approves each displayed proposal. In interactive Pi, `OK` approves the proposal currently displayed; `NG` rejects only that proposal and keeps the discussion going. For example, `NG` alone asks what to change, while `NG, narrow the scope` carries that feedback directly into a revision. You can also describe a requested revision directly. Rejecting a scope-change proposal leaves the previously approved boundary in force. A revised proposal is displayed and needs fresh approval. `NG` on final completion also returns to revision and review; it does not complete the task. Use `/prewalk status` to inspect the state and `/prewalk off` to end routing. Human approval remains the completion gate even after a review passes. Only a standalone direct reply such as `OK` can approve; conditional replies and model-injected input cannot. Decision questions need an actual answer, not `OK / NG`.
-- Reopening the same Pi session automatically restores its matching non-terminal run and redisplays any pending proposal; restoration alone does not start work. If a required model is unavailable, the run stays paused with a warning in the conversation language and retries once on the next user input or session restore. `/prewalk off` can always end routing, including while paused. Stopped and completed runs are terminal: they do not resume, block later tool use, record later usage or progress, or update the plan view.
-- Human-facing plans and revisions follow the session conversation, with an explicit user language preference taking priority. A short reply such as `OK` or a command does not imply English. Automated tests can verify language selection and prompting, but cannot guarantee that a real model will always generate text in the requested language; check the actual plan text as well. Pi's status line shows `Plan → First edit → Build → Review → Done` in English, highlights only the current stage, and dims all other stages. `Awaiting approval` appears only while waiting; `F:`/`C:` show the Frontier/Cheap model names without provider prefixes, and `T:` shows the current thinking level. `/prewalk status` shows the full model IDs.
-- Non-context session custom entries are the canonical structured TaskState and audit record. While routing is active, `.temp-local/workflow-plan.md` is a human-facing view generated from that state, not an independent source of authority. For ordinary planning without Prewalk routing, use the per-session workspace described below. Escalation retains the same session trajectory while rebuilding bounded relevant context. There is no guarantee that a provider switch preserves a model's private internal state.
-
-Claude Code and Codex can follow the same planning and approval principles manually, but they do not have automatic routing, and a separate model session is not guaranteed to share the same conversation trajectory.
+- Override a run with `/prewalk <executor>` or `/prewalk <planner> <executor>`. An active `harness-models` block enforces role permissions.
+- Without the block, `prewalk.json` in the harness root still supports `frontier_model` and `cheap_model` (aliases `first_model` and `second_model`). Two explicit arguments then bypass the JSON file.
+- Explicit `milestone_review` or `final_review` settings and existing runs retain their previous behavior. Omit both keys for the new default. See the [Prewalk skill](skills/prewalk/SKILL.md) for details.
 
 `skills/harness-workflow/` captures the article's reusable role split: Explore, Planner, Worker, Critic, and Promoter. Only the Skill allowlist at the top of `bootstrap` is linked into each tool; add a name there to distribute another skill. Canonical sources are used by default, while explicit-only skills use the tool-specific sources described above. The harness ships no environment-specific skills or model choices.
 
@@ -151,9 +123,9 @@ For clear, local, reversible low-risk changes, state the outcome and verificatio
 
 When tests are missing, exercise the affected API or UI safely and identify unverified behavior. Use independent review for high risk, significant design decisions or explicit requests. Recheck fixes and their effects only.
 
-Prefer native subagents for one-off checks and hc for ongoing work. Send follow-up edits to the same worker and check for missed messages or outdated results.
+Prefer native subagents for one-off checks and hc for ongoing work. Send follow-up edits to the same worker and check for missed messages or outdated results. When explicitly combining the two mechanisms, run Prewalk only in the delegated Pi session with direct human approvals there.
 
-
+Compare solo, hc and Prewalk on the same machine with the same starting state, success criteria and one follow-up request. Record solved tasks, total parent and worker spend or quota consumption, elapsed time, rework, stops and parent takeovers. Divide total spend including failures by solved tasks. Mark unavailable values unknown.
 
 ## Session workspaces
 
@@ -184,11 +156,11 @@ Checks: `node --test tests/show-workflow-plan_test.mjs tests/session-workspace_t
 
 When missing, `./bootstrap` creates `AGENTS.local.md` in the harness root from the [defaults](AGENTS.local.md.example) and links it beside the Claude Code, Codex and Pi instructions. Existing settings are preserved. Neither `--dry-run` nor `--check` writes files. Keep this gitignored file free of secrets.
 
-1. On each machine, configure `native` for built-in subagents and `pi` for Pi via hc. Use `decision` for requirements, design and substantive review, and `execution` for research, implementation and checks.
+1. On each machine, configure `native` for built-in subagents and `pi` for Pi via hc and Prewalk. Use `decision` for requirements, design and substantive review, and `execution` for research, implementation and checks.
 2. Replace `null` in `default` with an automatic model ID or leave it unset to disable automatic selection. List additional IDs under `explicit` only for direct user selection. A Pi decision example is `{"default":"example/planner","explicit":["example/alternate"]}`. Use full `provider/model` IDs for Pi and tool-specific IDs for native agents.
-3. Change the opening code fence from `json` to `harness-models` to activate the policy. For existing files, add just one such block from the template.
+3. Change the opening code fence from `json` to `harness-models` to activate the policy. For existing files, add just one such block from the template. Invalid or duplicate blocks and unauthorized role choices prevent Prewalk from starting or resuming.
 
-Native and hc model choices follow instructions. Keep decisions with verified models. Local settings cannot override safety, approval or Git rules.
+Native and hc model choices follow instructions. The Pi extension enforces the policy for Prewalk. Keep decisions with verified models. Local settings cannot override safety, approval or Git rules.
 
 ## Existing machine-specific configuration
 
