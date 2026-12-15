@@ -11,6 +11,7 @@ any symlinks, not the working directory or the installed link's directory.
 ## Communication
 
 - Respond to the user in Japanese unless they request another language.
+- Use the `japanese-writing` skill by default when composing or revising Japanese prose, including chat replies and documents. Explicit style and format requests take precedence.
 - Write code, comments, identifiers, and technical documentation in English unless repository instructions require otherwise.
 - Write commit messages in Japanese.
 - Lead with outcomes and keep explanations concise.

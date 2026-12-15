@@ -60,6 +60,7 @@ test_fresh_install_backup_and_idempotency() {
   local state_root="$case_root/state"
   local canonical_repo
   local canonical_home
+  local tool
   local backup_count_before
   local backup_count_after
 
@@ -109,6 +110,9 @@ test_fresh_install_backup_and_idempotency() {
   assert_link "$user_home/.claude/skills/task-dashboard" "$canonical_repo/skills/task-dashboard"
   assert_link "$user_home/.agents/skills/task-dashboard" "$canonical_repo/skills/task-dashboard"
   assert_link "$user_home/.codex/skills/task-dashboard" "$canonical_repo/skills/task-dashboard"
+  for tool in .claude .agents .codex; do
+    assert_link "$user_home/$tool/skills/japanese-writing" "$canonical_repo/skills/japanese-writing"
+  done
   assert_link "$user_home/.claude/skills/yomiyasu" "$canonical_repo/skills/yomiyasu"
   assert_link "$user_home/.agents/skills/yomiyasu" "$canonical_repo/skills/yomiyasu"
   assert_link "$user_home/.codex/skills/yomiyasu" "$canonical_repo/skills/yomiyasu"
