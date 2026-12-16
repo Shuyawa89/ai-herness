@@ -4,6 +4,23 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { installPreview } from "../skills/planning/scripts/setup-preview.mjs";
+
+test("installed reader works without a GUI PATH and setup preserves existing mods", async (t) => {
+  const { root, plan } = fixture(t);
+  const home = join(root, "別の home");
+  const mod = join(home, "mods", "workflow-plan-preview");
+  const check = () => {};
+  installPreview(home, false, check);
+  const { NODE } = await import(pathToFileURL(join(mod, "runtime.js")));
+  writeFileSync(plan, "# 本文");
+  const result = spawnSync(NODE, ["-e", READ_PLAN_SOURCE, "--", plan], { encoding: "utf8", env: { ...process.env, PATH: "" } });
+  assert.equal(result.stdout, "# 本文");
+  assert.throws(() => installPreview(home, false, check));
+  assert.throws(() => installPreview(home, true, () => { throw Error("invalid mod"); }));
+  assert.ok(installPreview(home, true, check).backup);
+});
 import { READ_PLAN_SOURCE } from "../skills/planning/herdr-app/mods/workflow-plan-preview/read-plan.js";
 
 function fixture(t) {

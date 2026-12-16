@@ -2,6 +2,7 @@ import { View, div } from "gpui-kit";
 import { TextView } from "gpui-base";
 import { checking, exec, props, theme, watchFolder, window } from "herdr";
 import { READ_PLAN_SOURCE } from "./read-plan.js";
+import { NODE } from "./runtime.js";
 
 function sessionFolder(file) {
   if (typeof file !== "string" || file.includes("\0")) return null;
@@ -32,9 +33,11 @@ export default class WorkflowPlanPreview extends View {
         // Rearm before reading so a save during the read triggers another one.
         this.pending = watchFolder(folder);
         const changed = this.pending.then((paths) => paths.length > 0, () => false);
-        const markdown = await exec("node", ["-e", READ_PLAN_SOURCE, "--", file], { timeout: 3000 }).then(
-          ({ code, stdout }) => code === 0 ? stdout || "The workflow plan is empty." : "The workflow plan is no longer available.",
-          () => "Cannot read the workflow plan.",
+        const markdown = await exec(NODE, ["-e", READ_PLAN_SOURCE, "--", file], { timeout: 3000 }).then(
+          ({ code, stdout }) => code === 0 ? stdout || "The workflow plan is empty."
+            : code === 1 ? "Cannot read the plan. Check the file, permissions, UTF-8 encoding and 512 KiB limit."
+            : "Reader failed. Check Node.js with setup-preview.mjs --check.",
+          () => "Cannot start the plan reader or it timed out. Run setup-preview.mjs --check.",
         );
         if (this.closed) return;
         if (this.markdown !== markdown) {
