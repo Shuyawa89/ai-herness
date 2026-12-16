@@ -118,6 +118,7 @@ declaring completion in either workflow.
 - Never expose, commit, or copy credentials, tokens, or secrets.
 - Validate untrusted input and apply least privilege.
 - Review authentication, authorization, API, payment, and sensitive-data changes for security risks.
+- Before using OSS or other third-party tools, check whether they have telemetry or usage-reporting settings, and if so, disable them before running the tool so nothing is sent.
 - Confirm exact targets before destructive or irreversible operations.
 
 ## Git
