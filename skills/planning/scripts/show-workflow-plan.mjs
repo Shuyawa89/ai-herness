@@ -1,13 +1,12 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import { closeSync, lstatSync, openSync, realpathSync, statSync, writeFileSync } from "node:fs"
-import { homedir } from "node:os"
+import { APP_MOD, verifyPreview } from "./setup-preview.mjs"
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
 const COMMAND_TIMEOUT_MS = 3_000
 const GIT_TIMEOUT_MS = 1_500
 const PLUGIN_ID = "herdr-file-viewer"
 const ENTRYPOINT_ID = "file-viewer"
-const APP_MOD = "workflow-plan-preview"
 const MARKER_NAME = ".workflow-plan-viewer-opened"
 const USAGE = "Usage: node show-workflow-plan.mjs [--diagnose | --retry] <absolute-workflow-plan.md>"
 const HELP = `${USAGE}
@@ -87,6 +86,7 @@ function runJsonCommand(args, label, binary = process.env.HERDR_BIN_PATH || "her
       windowsHide: true,
     })
   } catch (error) {
+    if (error?.code === "ENOENT") throw new Skip(`${label}: ${binary} not found. Check PATH or the configured binary.`)
     const status = error?.code === "ETIMEDOUT" ? "timed out" : "failed"
     throw new Skip(`${label} ${status}`)
   }
@@ -204,7 +204,7 @@ function verifyViewerRoot(plan, pane) {
 }
 
 function runApp(args, label) {
-  const response = runJsonCommand(args, label, "herdr-app")
+  const response = runJsonCommand(args, label, process.env.HERDR_APP_BIN_PATH || "herdr-app")
   if (!response || response.error) throw new Skip(`${label} failed`)
   return response
 }
@@ -213,12 +213,11 @@ function isVisibleAppTab(status, target) {
   return status.space === target.space && status.tab === target.tab
 }
 
-function prepareApp(plan, terminalId) {
-  const configHome = process.env.XDG_CONFIG_HOME || join(homedir(), ".config")
-  const appHome = process.env.HERDR_APP_HOME || join(configHome, "herdr-app")
-  const modDirectory = join(appHome, "mods", APP_MOD)
-  if (!["mod.json", "main.js", "read-plan.js"].every((file) => statSync(join(modDirectory, file), { throwIfNoEntry: false })?.isFile())) {
-    throw new Skip(`Herdr App mod ${APP_MOD} is not installed`)
+function prepareApp(plan, terminalId, diagnose) {
+  try {
+    verifyPreview(undefined, { allowLegacy: !diagnose })
+  } catch (error) {
+    throw new Skip(error.message)
   }
 
   const { spaces } = runApp(["ls"], "Herdr App terminal lookup")
@@ -235,7 +234,7 @@ function prepareApp(plan, terminalId) {
   if ((space.machine !== null && space.machine !== "") || ![space.id, tab.id, terminal.pane].every((id) => typeof id === "string" && id)) {
     throw new Skip("Herdr App caller is not attached to a local pane")
   }
-  const core = runJsonCommand(["get", terminalId, "--json"], "Herdr Core terminal lookup", "hc")
+  const core = runJsonCommand(["get", terminalId, "--json"], "Herdr Core terminal lookup", process.env.HC_BIN_PATH || "hc")
   const cwd = core?.foreground?.cwd ?? core?.cwd
   if (core?.address !== terminalId || typeof cwd !== "string" || !isAbsolute(cwd)) {
     throw new Skip("Herdr App caller working directory is unavailable")
@@ -364,7 +363,7 @@ function main() {
     }
 
     const plan = validatePlanPath(options.planPath)
-    const openViewer = terminalId ? prepareApp(plan, terminalId) : prepareCli(plan)
+    const openViewer = terminalId ? prepareApp(plan, terminalId, options.diagnose) : prepareCli(plan)
 
     const marker = join(plan.workspace, MARKER_NAME)
     if (options.diagnose) {

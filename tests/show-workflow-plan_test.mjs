@@ -63,6 +63,8 @@ function createFixture({ git = true, projectName = "project with spaces; $(touch
 
   const env = {
     ...process.env,
+    HC_BIN_PATH: undefined,
+    HERDR_APP_BIN_PATH: undefined,
     PATH: `${bin}:${process.env.PATH}`,
     HERDR_ENV: "1",
     HC_TERMINAL_ID: undefined,
@@ -129,9 +131,10 @@ function appFixture(t, {
   const mod = join(home, "mods", "workflow-plan-preview")
   const binary = join(fixture.bin, "herdr-app")
   mkdirSync(mod, { recursive: true })
-  writeFileSync(join(mod, "mod.json"), "{}")
-  writeFileSync(join(mod, "main.js"), "")
-  writeFileSync(join(mod, "read-plan.js"), "")
+  for (const name of ["main.js", "read-plan.js", "mod.json"]) {
+    writeFileSync(join(mod, name), readFileSync(new URL(`../skills/planning/herdr-app/mods/workflow-plan-preview/${name}`, import.meta.url)))
+  }
+  writeFileSync(join(mod, "runtime.js"), `export const NODE = ${JSON.stringify(process.execPath)};\n`)
   writeFileSync(binary, `#!/usr/bin/env node
 const fs = require("node:fs")
 const args = process.argv.slice(2)
@@ -178,6 +181,27 @@ test("Herdr App uses the caller's foreground directory and restores its focus on
   assert.equal(opens(fixture).length, 0)
   assert.equal(run(fixture, [fixture.plan]).status, 0)
   assert.equal(appMutations(fixture).length, 2)
+})
+
+test("diagnosis distinguishes missing binaries and outdated preview files", (t) => {
+  const fixture = appFixture(t)
+  for (const key of ["HC_BIN_PATH", "HERDR_APP_BIN_PATH"]) {
+    const result = run(fixture, ["--diagnose", fixture.plan], { [key]: join(fixture.bin, "missing") })
+    assert.match(result.stdout, /not found/)
+  }
+  writeFileSync(join(fixture.env.HERDR_APP_HOME, "mods", "workflow-plan-preview", "main.js"), "old")
+  assert.match(run(fixture, ["--diagnose", fixture.plan]).stdout, /setup-preview/)
+  assert.deepEqual(appMutations(fixture), [])
+})
+
+test("an older self-contained preview still opens while diagnosis recommends updating", (t) => {
+  const fixture = appFixture(t)
+  const mod = join(fixture.env.HERDR_APP_HOME, "mods", "workflow-plan-preview")
+  rmSync(join(mod, "runtime.js"))
+  writeFileSync(join(mod, "main.js"), 'exec("node", args)')
+  assert.match(run(fixture, ["--diagnose", fixture.plan]).stdout, /setup-preview/)
+  assert.equal(run(fixture, [fixture.plan]).status, 0)
+  assert.equal(appMutations(fixture)[0][0], "pane.split")
 })
 
 test("Herdr App finds the mod under XDG_CONFIG_HOME when HERDR_APP_HOME is unset", (t) => {

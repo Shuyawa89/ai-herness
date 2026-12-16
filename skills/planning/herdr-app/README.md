@@ -1,31 +1,39 @@
 # Herdr plan preview
 
-## One-time setup for Herdr App
+## Install or update
 
-Install this mod once per machine so Herdr App can render the Planner's Markdown in a pane. You do not run these commands for each plan. The integration requires `herdr-app`, `hc`, and `node` and was verified with Herdr App 0.1.18.
-
-From the harness root, run:
+Use Node.js 22+ on the machine running Herdr App. From the harness root:
 
 ```sh
-src=skills/planning/herdr-app/mods/workflow-plan-preview
-mods="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}/mods"
-herdr-app check "$src" && mkdir -p "$mods" &&
-  mkdir "$mods/workflow-plan-preview" &&
-  cp "$src/main.js" "$src/read-plan.js" "$src/mod.json" "$mods/workflow-plan-preview/"
+node skills/planning/scripts/setup-preview.mjs
+node skills/planning/scripts/setup-preview.mjs --check
 ```
 
-This does not overwrite an existing mod directory. After setup, the Planner opens the preview next to its focused terminal in the visible local tab. Saving the plan updates the preview. Mermaid is shown as code rather than as a diagram. The split and focus restore are separate operations, so a tab or pane switch at exactly that time may not stick. The preview does not apply to Prewalk.
+The installer validates the staged mod with `herdr-app check` before publishing it. It records the actual Node executable in the installed `runtime.js` only. The GUI does not need the shell's PATH. Do not copy the installed mod between machines.
 
-## Troubleshooting
-
-If the preview cannot open, planning continues. Set `HERDR_WORKFLOW_PLAN_VIEWER=off` to disable it. In the focused Herdr terminal for the project, diagnose a plan without opening a pane. Use the absolute paths to the helper and to the plan:
+For an existing installation (including the old manual copy), inspect any local changes first. After upgrading the harness or removing the installed Node version, run:
 
 ```sh
-node /absolute/path/to/harness/skills/planning/scripts/show-workflow-plan.mjs --diagnose /absolute/path/to/workflow-plan.md
+node skills/planning/scripts/setup-preview.mjs --update
+node skills/planning/scripts/setup-preview.mjs --check
 ```
 
-Use `--retry` instead of `--diagnose` to reopen a plan only after checking that it is not already open.
+An explicit update moves the previous directory to the printed backup location outside `mods`. Custom changes are not merged. To roll back, move the new directory aside and restore the backup to the printed target. Reopen the preview to load the new code.
+
+`HERDR_APP_HOME` must point to the same configuration directory used by the desktop app. Otherwise the default is `herdr-app` under `XDG_CONFIG_HOME` or `~/.config`. Use absolute paths. `herdr-app` and `hc` are resolved on PATH; set `HERDR_APP_BIN_PATH` or `HC_BIN_PATH` to the corresponding executable if necessary. The legacy `herdr` CLI uses `HERDR_BIN_PATH` separately.
+
+## Behavior and troubleshooting
+
+Planner opens the preview next to its focused terminal in the visible local tab. Saving the plan updates the preview. Mermaid is shown as code. Splitting and restoring focus are separate operations, so a simultaneous selection change may not stick. This preview is separate from worker tab launches and does not apply to Prewalk.
+
+Planning continues if preview fails. Set `HERDR_WORKFLOW_PLAN_VIEWER=off` to disable it. `--check` validates the installed files, Node path and mod loading, not actual GUI rendering. For missing commands or caller, directory and focus issues, diagnose from the project's focused terminal without opening a pane:
+
+```sh
+node skills/planning/scripts/show-workflow-plan.mjs --diagnose /absolute/path/to/workflow-plan.md
+```
+
+Use `--retry` instead of `--diagnose` only after confirming no preview is open. If the reader fails, verify that the plan is a regular UTF-8 file under `.temp-local/sessions/<session>/`, at most 512 KiB, with no symlinks in the path.
 
 Herdr CLI still uses `herdr-file-viewer`. Press `r` if it does not refresh. Styled Markdown may require `glow`, and Git-ignored filenames may appear in its tree.
 
-To run the preview tests: `node --test tests/show-workflow-plan_test.mjs tests/workflow-plan-preview_test.mjs`.
+Tests: `node --test tests/show-workflow-plan_test.mjs tests/workflow-plan-preview_test.mjs`.
